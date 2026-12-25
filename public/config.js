@@ -1,0 +1,1 @@
+window.ATLAS_API_BASE = window.ATLAS_API_BASE || "";

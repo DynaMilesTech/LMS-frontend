@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 940" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#103547"/><stop offset=".55" stop-color="#428e91"/><stop offset=".78" stop-color="#ffd598"/></linearGradient>
+<linearGradient id="ridge" x2=".6" y2="1"><stop stop-color="#86c7b8"/><stop offset="1" stop-color="#116077"/></linearGradient>
+<linearGradient id="lake" x2="0" y2="1"><stop stop-color="#f7d797"/><stop offset=".3" stop-color="#8bd6c6"/><stop offset="1" stop-color="#216579"/></linearGradient>
+<filter id="grain"><feTurbulence baseFrequency=".55" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="tree" d="M0 0l-9 31 5-2-11 24 8-4-12 27 16-5v14h6V71l16 5L8 50l7 3L4 29l5 2Z"/>
+<g id="grove"><use href="#tree" x="0" y="6"/><use href="#tree" x="17" y="19"/><use href="#tree" x="32" y="1"/><use href="#tree" x="53" y="16"/><use href="#tree" x="69" y="4"/><use href="#tree" x="88" y="11"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0h720v940H0z"/>
+<circle cx="514" cy="470" r="105" fill="#ffe3a5"/>
+<g fill="none" stroke="#ffedbc" opacity=".34"><circle cx="514" cy="470" r="139"/><circle cx="514" cy="470" r="181"/></g>
+<path fill="#e3c399" d="M0 555l104-66 100 86 83-71 114 69 104-70 55 25 99-87 61 46v230H0"/>
+<path fill="url(#ridge)" d="M0 444l66 45 57-61 42 11 113-130 36 67 27 16 80 126 44 24 72 90L720 489v253H0"/>
+<path fill="#d2efdb" d="M278 309l-113 130 73-49-15 40 47-53 14 38 8-56 49 33-27-16Z"/>
+<path fill="#246878" d="M278 309l45 155-15 39 36 69-95 99 335-5-119-124-44-24-80-126-27-16Z"/>
+<path fill="#599991" d="M278 309l36 67 27 16 80 126 44 24 74 92-123-73-53-73-19-49-30-24Z"/>
+<path fill="#144d61" d="M0 494l80 41 114 25 125 69 136 50 71-37 87-72 107-45v236H0"/>
+<path fill="url(#lake)" d="M0 691h720v249H0z"/>
+<path fill="#103849" d="M0 554l130 55 85 63 191 22-269 20 168 10L0 792zM720 569l-105 58-49 48-112 24 161 9-140 25 245 49Z"/>
+<g fill="none" stroke="#fff0be" stroke-width="3" opacity=".6"><path d="M335 709h146m-173 41h160m-90-26h54m-44 49h112m-174 42h112m-164-24h99"/></g>
+<g fill="#092a39"><use href="#grove" transform="translate(0 620) scale(1.7)"/><use href="#grove" transform="translate(130 724) scale(.85)"/><use href="#grove" transform="translate(600 700) scale(1.1)"/><use href="#tree" transform="translate(698 548) scale(3.7)"/><use href="#tree" transform="translate(59 493) scale(3.9)"/><path d="M0 706l230 97 139 24-146 20-55 30 222 6 161-83 169-64v204H0Z"/></g>
+<path fill="#fff" opacity=".09" filter="url(#grain)" d="M0 0h720v940H0z"/>
+</svg>
