@@ -2,6 +2,6 @@
   "name": "atlas-frontend",
   "private": true,
   "version": "1.0.0",
-  "scripts": { "start": "npx http-server public -p 5173 -c-1" },
+  "scripts": { "start": "node server.js" },
   "devDependencies": { "http-server": "^14.1.1" }
 }

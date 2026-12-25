@@ -183,7 +183,41 @@ async function act(action, b = {}, msg = "Changes saved") {
   render();
   if (msg) toast(msg);
 }
-function go(p, ...a) {
+const routeNames = {
+  Dashboard: "dashboard", Students: "students", Enrollments: "enrollments",
+  Reports: "reports", Courses: "courses", "My courses": "my-courses",
+  "Question bank": "question-bank", "Learning paths": "learning-paths",
+  Certificates: "certificates", Calendar: "calendar", Support: "support",
+  Notifications: "notifications", Automations: "automations", Settings: "settings",
+  "Audit log": "audit-log", Progress: "progress", Notes: "notes",
+};
+const pagesByRoute = Object.fromEntries(Object.entries(routeNames).map(([p, slug]) => [slug, p]));
+function routeFor(p, a = []) {
+  if (p === "Editor") return a[0]?.id ? `/courses/${encodeURIComponent(a[0].id)}/edit` : "/courses/new";
+  if (p === "Lesson") {
+    const enrollmentId = encodeURIComponent(a[0] || "");
+    const lessonId = a[1] || lessonForEnrollment(a[0]);
+    return `/learn/${enrollmentId}${lessonId ? `/${encodeURIComponent(lessonId)}` : ""}`;
+  }
+  return `/${routeNames[p] || "dashboard"}`;
+}
+function lessonForEnrollment(eid) {
+  const e = S?.enrollments?.find((x) => x.id === eid), c = e && course(e);
+  return c?.lessons.find((l) => !e.done.includes(l.id))?.id || c?.lessons[0]?.id || "";
+}
+function routeFromLocation() {
+  const path = decodeURIComponent(location.pathname).replace(/\/+$/, "") || "/";
+  if (path === "/courses/new") return { page: "Editor", args: [] };
+  const edit = path.match(/^\/courses\/([^/]+)\/edit$/);
+  if (edit) {
+    const c = [...(S?.courses || []), ...(S?.history || [])].find((x) => x.id === edit[1]);
+    return c ? { page: "Editor", args: [c] } : { page: "Courses", args: [] };
+  }
+  const lesson = path.match(/^\/learn\/([^/]+)(?:\/([^/]+))?$/);
+  if (lesson) return { page: "Lesson", args: [lesson[1], lesson[2] || lessonForEnrollment(lesson[1])] };
+  return { page: pagesByRoute[path.slice(1)] ? pagesByRoute[path.slice(1)] : "Dashboard", args: [] };
+}
+function showPage(p, a = []) {
   if (p === "Lesson" && (page !== "Lesson" || playerEnrollment !== a[0])) {
     playerCollapsed = false;
     expandedModules.clear();
@@ -197,6 +231,17 @@ function go(p, ...a) {
   render();
   window.scrollTo(0, 0);
 }
+function go(p, ...a) {
+  if (p === "Lesson" && !a[1]) a[1] = lessonForEnrollment(a[0]);
+  history.pushState({ atlasPage: p, args: a }, "", routeFor(p, a));
+  showPage(p, a);
+}
+window.addEventListener("popstate", (event) => {
+  const route = event.state?.atlasPage
+    ? { page: event.state.atlasPage, args: event.state.args || [] }
+    : routeFromLocation();
+  showPage(route.page, route.args);
+});
 const user = (i) => find(S.users, i),
   course = (e) =>
     [...S.courses, ...S.history].find(
@@ -1067,7 +1112,7 @@ function editor(c) {
         `<div class="between"><h2>Curriculum</h2><div class="row">${btn("New module", addModule, "folder-plus")}</div></div><div id="curriculum" class="stack">${curriculum()}</div><div class="row">${btn("New module", addModule, "folder-plus")}</div>` +
         box(
           "Completion rules",
-          `<br><div class="stack"><div class="grid">${input("Quiz pass mark (%)", "pass", draft.pass, "number", true, "min=1 max=100")}${input("Attempts (0 = unlimited)", "limit", draft.limit, "number", true, "min=0")}${input("Certificate validity (days, 0 = forever)", "renew", draft.renew, "number", true, "min=0")}</div>${check("Require lessons in sequence", "sequence", 1, draft.sequence)}${draft.id ? select("Existing enrollments", "mode", [["Keep", "Keep each student on their current version"], ["Update", "Update unfinished enrollments and retain matching completions"], ["Restart", "Restart all enrollments on this version"]], draft.mode || "Keep") + select("Restore content from", "version", [["", "Select version"], ...S.history.filter((h) => h.id === draft.id).map((h) => [h.version, "Version " + h.version])], "", (v) => { if (v && confirm("Replace the unsaved editor contents?")) go("Editor", S.history.find((h) => h.id === draft.id && h.version === +v)); }) : ""}</div>`,
+          `<br><div class="stack"><div class="grid">${input("Quiz pass mark (%)", "pass", draft.pass, "number", true, "min=1 max=100")}${input("Attempts (0 = unlimited)", "limit", draft.limit, "number", true, "min=0")}${input("Certificate validity (days, 0 = forever)", "renew", draft.renew, "number", true, "min=0")}</div>${check("Require lessons in sequence", "sequence", 1, draft.sequence)}${draft.id ? select("Existing enrollments", "mode", [["Update", "Update unfinished enrollments and retain matching completions"], ["Keep", "Keep each student on their current version"], ["Restart", "Restart all enrollments on this version"]], draft.mode || "Update") + select("Restore content from", "version", [["", "Select version"], ...S.history.filter((h) => h.id === draft.id).map((h) => [h.version, "Version " + h.version])], "", (v) => { if (v && confirm("Replace the unsaved editor contents?")) go("Editor", S.history.find((h) => h.id === draft.id && h.version === +v)); }) : ""}</div>`,
         ),
       async (b) => {
         if (uploadsInProgress) return toast("Wait for the uploads to finish.");
@@ -1800,5 +1845,20 @@ function reports() {
 }
 safe(async () => {
   S = await api("state");
-  render();
+  const route = history.state?.atlasPage
+    ? { page: history.state.atlasPage, args: history.state.args || [] }
+    : routeFromLocation();
+  showPage(route.page, route.args);
+  history.replaceState({ atlasPage: route.page, args: route.args }, "", routeFor(route.page, route.args));
 })();
+let studentRefreshAt = 0;
+async function refreshStudentState() {
+  if (!S?.me || user(S.me)?.role !== "student" || document.hidden || Date.now() - studentRefreshAt < 1500) return;
+  studentRefreshAt = Date.now();
+  try {
+    S = await api("state");
+    if (page !== "Lesson") render();
+  } catch {}
+}
+window.addEventListener("focus", refreshStudentState);
+document.addEventListener("visibilitychange", refreshStudentState);

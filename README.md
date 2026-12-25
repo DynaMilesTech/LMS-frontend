@@ -9,4 +9,4 @@ npm ci
 npm start
 ```
 
-The static server listens on port 5173. Production can serve `public/` through any static hosting service.
+The local server listens on port 5173 and falls back to `index.html` for client-side routes such as `/my-courses` and `/learn/<enrollment>/<lesson>`. The included Nginx and Vercel rewrites provide the same fallback in production.
