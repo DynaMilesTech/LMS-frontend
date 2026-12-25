@@ -753,7 +753,7 @@ function resume(e) {
 }
 function studentCard(e) {
   let c = course(e);
-  return `<div class="panel stack card">${cover(c)}<div><h2>${esc(c.title)}</h2><p>${c.lessons.length} lessons · ${e.due ? "Due " + dt(e.due) : "Self-paced"}</p></div>${bar(percent(e))}<div class="between">${e.allowed ? primary(e.completed ? "Review" : e.updated || e.done.length ? "Resume" : "Start course", () => resume(e), "play") : tag("Restricted", "")}${e.completed ? flat("Feedback", () => survey(e)) : flat("Details", () => record(e))}</div></div>`;
+  return `<article class="panel course-card">${cover(c)}<div class="course-card-body"><h2>${esc(c.title)}</h2><p class="course-card-description">${esc(c.description || `${c.lessons.length} lessons · ${e.due ? "Due " + dt(e.due) : "Self-paced"}`)}</p><div class="course-card-meta">${c.lessons.length} lessons <span>·</span> ${e.due ? "Due " + dt(e.due) : "Self-paced"}</div><div class="course-card-progress"><strong>${percent(e)}% complete</strong>${bar(percent(e))}</div><div class="course-card-actions">${e.allowed ? primary(e.completed ? "Review" : e.updated || e.done.length ? "Continue" : "Start course", () => resume(e), "play") : tag("Restricted", "")}${e.completed ? flat("Feedback", () => survey(e)) : flat("Details", () => record(e))}</div></div></article>`;
 }
 function home() {
   let E = S.enrollments;
@@ -784,7 +784,7 @@ function home() {
         "Active time",
       ],
     ]) +
-    `<h2>Continue learning</h2><div class="grid">${join(
+    `<h2>Continue learning</h2><div class="course-grid">${join(
       E.filter((e) => !e.completed).sort(
         (a, b) => (b.updated || 0) - (a.updated || 0),
       ),
@@ -807,7 +807,7 @@ function catalog() {
         : "Your assigned learning library.",
       staff ? primary("Create course", () => go("Editor")) : "",
     ) +
-    `<div class="grid">${staff ? join(S.courses, (c) => `<div class="panel card stack">${cover(c)}<div><div class="between">${tag(c.published ? "Published" : "Draft", c.published ? "green" : "")}<small>Version ${c.version}</small></div><h2>${esc(c.title)}</h2><p>${c.lessons.length} lessons · ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules</p></div><div class="row">${btn("Edit", () => go("Editor", c), "pencil")}${flat(c.published ? "Unpublish" : "Publish", () => act("publish", { id: c.id }))}${flat("Duplicate", () => go("Editor", { ...c, id: null, title: c.title + " copy", published: false }))}</div></div>`) : join(S.enrollments, studentCard)}</div>`
+    `<div class="course-grid">${staff ? join(S.courses, (c) => `<article class="panel admin-course-card">${cover(c)}<div class="admin-course-body"><div class="between">${tag(c.published ? "Published" : "Draft", c.published ? "green" : "")}<small>Version ${c.version}</small></div><h2>${esc(c.title)}</h2><p>${esc(c.description || `${c.lessons.length} lessons · ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules`)}</p><div class="admin-course-meta">${c.lessons.length} lessons <span>·</span> ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules</div><div class="admin-course-actions">${btn("Edit", () => go("Editor", c), "pencil")}${flat(c.published ? "Unpublish" : "Publish", () => act("publish", { id: c.id }))}${flat("Duplicate", () => go("Editor", { ...c, id: null, title: c.title + " copy", published: false }))}</div></div></article>`) : join(S.enrollments, studentCard)}</div>`
   );
 }
 function progress() {

@@ -511,6 +511,112 @@ tr:hover {
 .card .between {
   margin-bottom: 5px;
 }
+.course-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  width: min(100%, 1260px);
+  margin: 20px auto 0;
+  align-items: stretch;
+}
+.course-card,
+.admin-course-card {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.course-card > .cover,
+.admin-course-card > .cover {
+  flex: none;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  min-height: 160px;
+  max-height: 215px;
+  border-radius: 0;
+}
+.course-card > .cover.image-cover img,
+.admin-course-card > .cover.image-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.course-card-body,
+.admin-course-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+}
+.course-card-body h2,
+.admin-course-body h2 {
+  line-height: 1.35;
+}
+.course-card-description,
+.admin-course-body > p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.course-card-meta,
+.admin-course-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.course-card-meta span,
+.admin-course-meta span {
+  padding: 0 3px;
+}
+.course-card-progress {
+  margin-top: auto;
+  display: grid;
+  gap: 7px;
+}
+.course-card-progress > strong {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .035em;
+}
+.course-card-actions,
+.admin-course-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.course-card-actions > .primary {
+  min-width: 116px;
+}
+.admin-course-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin-top: auto;
+  padding-top: 5px;
+}
+.admin-course-body > .between {
+  align-items: center;
+}
+@media (max-width: 1120px) {
+  .course-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .course-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .course-card > .cover,
+  .admin-course-card > .cover {
+    min-height: 0;
+  }
+}
 .entry {
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
