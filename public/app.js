@@ -1168,7 +1168,7 @@ function lessonEditor(l, mi, li, total) {
   let attachment =
     l.type === "Quiz"
       ? ""
-      : `<div class="row">${l.file ? link("View attachment", "/files/" + l.file) + flat("Remove file", () => { sync(); delete l.file; redraw(); }) : ""}${input("Attach media or document · up to 250 MB", `file${mi}-${li}`, "", "file", false, `accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => { if (!el.files[0]) return; sync(); const editing = draft; let fd = new FormData(); fd.append("file", el.files[0]); el.disabled = true; uploadsInProgress++; try { toast("Uploading…"); l.file = (await api("upload", fd)).file; if (page === "Editor" && editing === draft) { sync(); redraw(); toast("Uploaded"); } } catch (err) { toast(err.message); } finally { uploadsInProgress--; el.disabled = false; } })}"`)}</div>`;
+      : `<div class="row">${l.file ? link("View attachment", apiUrl("/files/" + l.file)) + flat("Remove file", () => { sync(); delete l.file; redraw(); }) : ""}${input("Attach media or document · up to 250 MB", `file${mi}-${li}`, "", "file", false, `accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => { if (!el.files[0]) return; sync(); const editing = draft; let fd = new FormData(); fd.append("file", el.files[0]); el.disabled = true; uploadsInProgress++; try { toast("Uploading…"); l.file = (await api("upload", fd)).file; if (page === "Editor" && editing === draft) { sync(); redraw(); toast("Uploaded"); } } catch (err) { toast(err.message); } finally { uploadsInProgress--; el.disabled = false; } })}"`)}</div>`;
   let quiz =
     l.type === "Quiz"
       ? `<div>${join(l.questions || [], (q, qi) => entry(q.title, answerText(q), flat("Edit", () => question(q, (x) => { l.questions[qi] = x; sync(); redraw(); close(); })) + flat("Remove", () => { sync(); l.questions.splice(qi, 1); redraw(); })), "Add questions below.")}</div><div class="row">${btn("New question", () => question({}, (q) => { sync(); (l.questions ??= []).push(q); redraw(); close(); }), "plus")}${btn("From bank", () => modal("Choose question", join(S.bank, (q) => entry(q.title, answerText(q), btn("Add", () => { sync(); (l.questions ??= []).push(structuredClone(q)); redraw(); close(); })))), "library")}</div>`
@@ -1216,7 +1216,7 @@ function preview() {
             : "",
         ) +
         "</div>" +
-        (l.file ? link("Resource", "/files/" + l.file) : "") +
+        (l.file ? link("Resource", apiUrl("/files/" + l.file)) : "") +
         "</div>",
     ),
     true,
