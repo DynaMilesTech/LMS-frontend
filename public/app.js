@@ -367,6 +367,12 @@ function render() {
     Editor: editor,
   }[page](...args);
   icons();
+  document.querySelectorAll("[data-rich]").forEach((el) => {
+    const remember = () => { const selection = getSelection(); if (selection?.rangeCount && el.contains(selection.anchorNode)) richRanges.set(el.dataset.rich, selection.getRangeAt(0).cloneRange()); };
+    el.addEventListener("keyup", remember);
+    el.addEventListener("mouseup", remember);
+    el.addEventListener("input", () => { const [mi, li] = el.dataset.rich.split("-").map(Number); const lesson = draft?.modules?.[mi]?.lessons?.[li]; if (lesson) lesson.text = safeRichHtml(el.innerHTML); remember(); });
+  });
 }
 async function changePassword(b) {
   await api("action", { ...b, action: "password" });
@@ -1142,7 +1148,9 @@ function sync() {
     m.description = b["moduleDescription" + mi];
     m.lessons.forEach((l, li) => {
       for (let k of ["title", "type", "text", "youtubeId"])
-        l[k] = b[`m${mi}l${li}${k}`];
+        if (k !== "text") l[k] = b[`m${mi}l${li}${k}`];
+      const rich = $(`[data-rich="${mi}-${li}"]`);
+      if (rich) l.text = safeRichHtml(rich.innerHTML);
     });
   });
 }
@@ -1218,16 +1226,81 @@ function lessonEditor(l, mi, li, total) {
     l.type === "Quiz"
       ? `<div>${join(l.questions || [], (q, qi) => entry(q.title, answerText(q), flat("Edit", () => question(q, (x) => { l.questions[qi] = x; sync(); redraw(); close(); })) + flat("Remove", () => { sync(); l.questions.splice(qi, 1); redraw(); })), "Add questions below.")}</div><div class="row">${btn("New question", () => question({}, (q) => { sync(); (l.questions ??= []).push(q); redraw(); close(); }), "plus")}${btn("From bank", () => modal("Choose question", join(S.bank, (q) => entry(q.title, answerText(q), btn("Add", () => { sync(); (l.questions ??= []).push(structuredClone(q)); redraw(); close(); })))), "library")}</div>`
       : "";
-  return `<div class="panel stack lesson-card"><div class="between"><b>Lesson ${li + 1} of ${total}</b><div class="row">${li ? flat("Up", () => moveLesson(mi, li, -1), "arrow-up") : ""}${li < total - 1 ? flat("Down", () => moveLesson(mi, li, 1), "arrow-down") : ""}${btn("Remove", () => removeLesson(mi, li), "trash-2", "flat danger")}</div></div><div class="grid">${input("Lesson title", `m${mi}l${li}title`, l.title)}${select("Format", `m${mi}l${li}type`, ["Reading", "Video", "Resource", "Quiz"], l.type, () => { sync(); redraw(); })}</div><div class="row">${btn("Heading", () => formatLesson(mi, li, "## "), "heading", "tiny")}${btn("Bold", () => formatLesson(mi, li, "**"), "bold", "tiny")}${btn("Italic", () => formatLesson(mi, li, "__"), "italic", "tiny")}</div>${area("Lesson content or instructions", `m${mi}l${li}text`, l.text, false)}${l.type === "Video" ? input("YouTube URL or video ID · Unlisted videos can still be shared", `m${mi}l${li}youtubeId`, l.youtubeId || "", "text", false) : ""}${quiz}${attachment}${resourceEditor}</div>`;
+  return `<div class="panel stack lesson-card"><div class="between"><b>Lesson ${li + 1} of ${total}</b><div class="row">${li ? flat("Up", () => moveLesson(mi, li, -1), "arrow-up") : ""}${li < total - 1 ? flat("Down", () => moveLesson(mi, li, 1), "arrow-down") : ""}${btn("Remove", () => removeLesson(mi, li), "trash-2", "flat danger")}</div></div><div class="grid">${input("Lesson title", `m${mi}l${li}title`, l.title)}${select("Format", `m${mi}l${li}type`, ["Reading", "Video", "Resource", "Quiz"], l.type, () => { sync(); redraw(); })}</div><div class="rich-toolbar">${[["Paragraph","format:p"],["H1","format:h1"],["H2","format:h2"],["Bold","bold"],["Italic","italic"],["Underline","underline"],["Bullets","insertUnorderedList"],["Numbered","insertOrderedList"],["Align left","align:justifyLeft"],["Center","align:justifyCenter"],["Align right","align:justifyRight"],["Callout","callout"],["Table","table"],["+ Column","table-add-column"],["− Column","table-delete-column"],["+ Row","table-add-row"],["− Row","table-delete-row"],["Resize","resize-block"],["Image","image"],["Diagram","diagram"]].map(([label,command])=>btn(label,()=>richCommand(mi,li,command),"","tiny")).join("")}</div>${richEditor(mi, li, l.text)}${l.type === "Video" ? input("YouTube URL or video ID · Unlisted videos can still be shared", `m${mi}l${li}youtubeId`, l.youtubeId || "", "text", false) : ""}${quiz}${attachment}${resourceEditor}</div>`;
 }
 function curriculum() {
   return join(draft.modules, (m, mi) => `<section class="panel stack module-card"><div class="between"><div><h2>Module ${mi + 1}</h2><small>${m.lessons.length} lesson${m.lessons.length === 1 ? "" : "s"}</small></div><div class="row">${mi ? flat("Up", () => moveModule(mi, -1), "arrow-up") : ""}${mi < draft.modules.length - 1 ? flat("Down", () => moveModule(mi, 1), "arrow-down") : ""}${btn("Remove module", () => removeModule(mi), "trash-2", "flat danger")}</div></div>${input("Module title", "moduleTitle" + mi, m.title)}${area("Module description", "moduleDescription" + mi, m.description, false)}<div class="module-lessons">${m.lessons.map((l, li) => lessonEditor(l, mi, li, m.lessons.length)).join("")}</div>${btn("Add lesson to this module", () => addLesson(mi), "plus")}</section>`, "Create a module to begin.");
 }
 function formatted(text) {
+  if (/^\s*<(?:p|h[1-6]|ul|ol|blockquote|table|figure|div)\b/i.test(text || "")) return safeRichHtml(text);
   return esc(text)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_]+)__/g, "<em>$1</em>")
     .replace(/^## (.+)$/gm, "<h2>$1</h2>");
+}
+function safeRichHtml(html) {
+  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  const allowed = new Set(["P", "BR", "H1", "H2", "H3", "UL", "OL", "LI", "STRONG", "B", "EM", "I", "U", "S", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "FIGURE", "FIGCAPTION", "IMG", "A", "DIV"]);
+  const clean = (node) => {
+    [...node.children].forEach((child) => {
+      if (!allowed.has(child.tagName)) { child.replaceWith(...child.childNodes); return; }
+      [...child.attributes].forEach((attr) => {
+        const key = attr.name.toLowerCase(), value = attr.value;
+        if (key === "style" && ["P", "DIV"].includes(child.tagName) && /^text-align:\s*(left|center|right|justify)\s*;?$/i.test(value)) child.setAttribute("style", value);
+        else if (child.tagName === "IMG" && key === "src" && /^\/files\/[a-zA-Z0-9._-]+$/.test(value)) {}
+        else if (child.tagName === "IMG" && key === "alt") {}
+        else if (["IMG", "TABLE"].includes(child.tagName) && key === "width" && /^\d{1,3}%$/.test(value)) {}
+        else if (child.tagName === "A" && key === "href" && /^https?:\/\//i.test(value)) {}
+        else child.removeAttribute(key);
+      });
+      clean(child);
+    });
+  };
+  clean(doc.body.firstElementChild);
+  return doc.body.firstElementChild.innerHTML;
+}
+const richRanges = new Map();
+function richEditor(mi, li, value) {
+  const html = /<\w+[^>]*>/.test(value || "") ? safeRichHtml(value) : formatted(value || "");
+  return `<div class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Lesson content" data-rich="${mi}-${li}">${html || "<p><br></p>"}</div>`;
+}
+function richCommand(mi, li, command) {
+  const key = `${mi}-${li}`, el = $(`[data-rich="${key}"]`);
+  if (!el) return;
+  el.focus();
+  const saved = richRanges.get(key);
+  if (saved) { const selection = getSelection(); selection.removeAllRanges(); selection.addRange(saved); }
+  if (command === "image") {
+    const input = document.createElement("input"); input.type = "file"; input.accept = ".png,.jpg,.jpeg,.webp";
+    input.onchange = async () => { if (!input.files[0]) return; const fd = new FormData(); fd.append("file", input.files[0]); uploadsInProgress++; try { const uploaded = await api("upload", fd); el.focus(); const range = richRanges.get(key); if (range) { const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); } document.execCommand("insertHTML", false, `<figure><img src="/files/${encodeURIComponent(uploaded.file)}" alt="Course image" width="70%"><figcaption>Image caption</figcaption></figure><p><br></p>`); const lesson = draft.modules[mi]?.lessons[li]; if (lesson) lesson.text = safeRichHtml(el.innerHTML); toast("Image added"); } catch (error) { toast(error.message); } finally { uploadsInProgress--; } };
+    input.click(); return;
+  }
+  if (command === "table") document.execCommand("insertHTML", false, "<table><tbody><tr><th>Heading</th><th>Heading</th></tr><tr><td>Cell</td><td>Cell</td></tr></tbody></table><p><br></p>");
+  else if (command === "callout") document.execCommand("insertHTML", false, '<blockquote><strong>Key idea</strong><br>Add a helpful note for learners.</blockquote><p><br></p>');
+  else if (command === "diagram") document.execCommand("insertHTML", false, '<table class="diagram-table"><tbody><tr><td>Start</td><td>→</td><td>Next step</td><td>→</td><td>Outcome</td></tr></tbody></table><p><br></p>');
+  else if (["bold", "italic", "underline", "insertUnorderedList", "insertOrderedList"].includes(command)) document.execCommand(command);
+  else if (command.startsWith("table-")) {
+    const selection = getSelection(), cell = selection?.anchorNode?.nodeType === 1 ? selection.anchorNode.closest("td,th") : selection?.anchorNode?.parentElement?.closest("td,th");
+    const table = cell?.closest("table");
+    if (!table) return toast("Place the cursor in a table first");
+    const index = cell.cellIndex;
+    if (command === "table-add-column") [...table.rows].forEach((row) => { const newCell = document.createElement(row.cells[0]?.tagName === "TH" ? "th" : "td"); newCell.textContent = row.cells[0]?.tagName === "TH" ? "Heading" : "Cell"; row.insertBefore(newCell, row.cells[index + 1] || null); });
+    if (command === "table-delete-column") { if (table.rows[0].cells.length < 2) return toast("A table needs at least one column"); [...table.rows].forEach((row) => row.deleteCell(index)); }
+    if (command === "table-add-row") { const row = table.insertRow(cell.parentElement.rowIndex + 1); for (let i = 0; i < table.rows[0].cells.length; i++) { const newCell = document.createElement("td"); newCell.textContent = "Cell"; row.append(newCell); } }
+    if (command === "table-delete-row") { if (table.rows.length < 2) return toast("A table needs at least one row"); table.deleteRow(cell.parentElement.rowIndex); }
+  }
+  else if (command === "resize-block") {
+    const selection = getSelection(), node = selection?.anchorNode?.nodeType === 1 ? selection.anchorNode : selection?.anchorNode?.parentElement;
+    const block = node?.closest("img,table");
+    if (!block) return toast("Select an image or place the cursor in a table first");
+    const width = prompt("Block width (%)", block.getAttribute("width")?.replace("%", "") || "80");
+    if (width === null) return;
+    block.setAttribute("width", `${Math.max(20,Math.min(100,parseInt(width,10)||80))}%`);
+  }
+  else if (command.startsWith("format:")) document.execCommand("formatBlock", false, command.slice(7));
+  else if (command.startsWith("align:")) document.execCommand(command.slice(6));
+  const selection = getSelection(); if (selection?.rangeCount) richRanges.set(key, selection.getRangeAt(0).cloneRange());
+  const lesson = draft.modules[mi]?.lessons[li]; if (lesson) lesson.text = safeRichHtml(el.innerHTML);
 }
 function formatLesson(mi, li, mark) {
   let el = $("[name=m" + mi + "l" + li + "text]"),
