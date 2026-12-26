@@ -313,7 +313,25 @@ function render() {
   showNotifications(S);
   if (!U) {
     notificationOwner = ""; seenAlerts.clear(); document.querySelector("#notification-stack")?.replaceChildren();
-    root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Learning, one<br>step at a time.</h1></div><div class="signin stack"><div><h1>Welcome back</h1><p>Sign in to your learning workspace.</p></div>${form(input("Email address", "email", "", "email") + input("Password", "password", "", "password") + input("Authenticator code · for administrators after setup", "otp", "", "text", false, 'inputmode=numeric maxlength=6 pattern="[0-9]{6}" autocomplete="one-time-code"'), login, "Sign in")}</div></div>`;
+    const resetToken = new URLSearchParams(location.search).get("token");
+    if (location.pathname === "/reset-password" && resetToken) {
+      root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Learning, one<br>step at a time.</h1></div><div class="signin stack"><div><h1>Set a new password</h1><p>Choose a strong password (at least 10 characters).</p></div>${form(input("New password", "password", "", "password", true, "minlength=10 maxlength=200"), async (b) => {
+        const res = await api("/password-reset/confirm", { token: resetToken, password: b.password });
+        toast(res.message || "Password updated");
+        history.replaceState({}, "", "/");
+        render();
+      }, "Update password")}<p>${flat("Back to sign in", () => { history.replaceState({}, "", "/"); render(); })}</p></div></div>`;
+      icons();
+      return;
+    }
+    const isAdminLogin = window.__atlasLoginMode === "admin";
+    const modeToggle = `<div class="row" role="tablist" aria-label="Sign in role">${isAdminLogin ? btn("Student", () => { window.__atlasLoginMode = "student"; render(); }, "graduation-cap") : primary("Student", () => { window.__atlasLoginMode = "student"; render(); }, "graduation-cap")}${isAdminLogin ? primary("Admin", () => { window.__atlasLoginMode = "admin"; render(); }, "shield-check") : btn("Admin", () => { window.__atlasLoginMode = "admin"; render(); }, "shield-check")}</div>`;
+    const otpField = isAdminLogin ? input("Authenticator or recovery code", "otp", "", "text", false, 'maxlength=12 autocomplete="one-time-code"') : "";
+    root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Learning, one<br>step at a time.</h1></div><div class="signin stack"><div><h1>Welcome back</h1><p>${isAdminLogin ? "Administrator sign in." : "Sign in to your learning workspace."}</p></div>${modeToggle}${form(input("Email address", "email", "", "email") + input("Password", "password", "", "password") + otpField, login, "Sign in")}<div class="row">${flat("Forgot password?", () => modal("Reset password", form('<p>Enter your account email and we will send a single-use reset link (valid for 30 minutes).</p>' + input("Email address", "email", "", "email"), async (b) => {
+      const res = await api("/password-reset/request", { email: b.email });
+      toast(res.message || "If that account exists, a reset link has been sent.");
+      dialog.close();
+    }, "Send reset link")))}</div></div></div>`;
     icons();
     return;
   }
@@ -637,6 +655,13 @@ function people() {
     title(
       "Students",
       `${students().length} students across ${groups().length} groups`,
+      btn("Bulk actions", () => modal("Bulk student actions", form(
+        '<div class="choices">' + join(students(), x => `<label class="check"><input type="checkbox" name="ids" value="${esc(x.id)}"><span>${esc(x.name)}<br><small>${esc(x.email)}${x.group ? " · " + esc(x.group) : ""}</small></span></label>`) + '</div>' +
+        select("Action", "mode", [["group", "Move to group"], ["deactivate", "Deactivate selected"], ["activate", "Activate selected"]], "group") +
+        input("Group name (for Move to group)", "group", "", "text", false),
+        (b, f) => act("bulk_students", { ids: multi(f, "ids"), mode: b.mode, group: b.group || "" }, "Bulk action applied"),
+        "Apply to selected"
+      )), "layers") +
       btn(
         "Import CSV",
         () =>
@@ -673,7 +698,7 @@ function people() {
           esc(u.group),
           S.enrollments.filter((e) => e.u === u.id).length,
           time(u.last),
-          tag(u.active ? "Active" : "Disabled", u.active ? "green" : ""),
+          tag(u.active ? "Active" : "Disabled", u.active ? "green" : "") + (u.active && u.mustChangePassword ? tag("Pending password change") : ""),
           btn("Manage", () => detail(u)),
         ]),
       ),
@@ -761,7 +786,39 @@ function enrollFromCourse(c) {
     btn("Create new student", () => modal("Create and enroll · "+c.title,
       form(input("Full name","name")+input("Email address","email","","email")+input("Temporary password","password","","password",true,'minlength=10 maxlength=200')+input("Group or batch","group","","text",false)+
       '<p>'+ (S.mail ? "Credentials will be queued for email delivery. The student must change the password at first sign-in." : "SMTP is not configured. Share the temporary password securely; the student must change it at first sign-in.")+'</p>',
-      b=>act("create_enroll",{...b,courseId:c.id},S.mail?"Student enrolled. Credentials queued for email.":"Student enrolled. SMTP is not configured."),"Create and enroll")))+'</div>');
+      b=>act("create_enroll",{...b,courseId:c.id},S.mail?"Student enrolled. Credentials queued for email.":"Student enrolled. SMTP is not configured."),"Create and enroll"))) +
+    btn("Bulk upload (CSV / Excel)", () => modal("Bulk enroll · "+c.title,
+      form('<p>Upload a <b>.csv</b> or <b>.xlsx</b> file (or paste CSV rows) with columns: <code>name,email,password,group</code>. Existing active students are enrolled automatically; new students are created and enrolled.</p>' +
+        '<div class="row">' + btn("Download sample CSV", () => {
+          const sample = "name,email,password,group\nMaya Chen,maya@example.org,TempPass!234,Batch-1\n";
+          const url = URL.createObjectURL(new Blob([sample], { type: "text/csv;charset=utf-8" }));
+          const a = document.createElement("a"); a.href = url; a.download = "atlas-bulk-enroll-sample.csv"; a.click(); URL.revokeObjectURL(url);
+        }, "download") + '</div>' +
+        '<label>CSV or Excel file<input type="file" name="sheet" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>' +
+        area("Or paste CSV rows","csv","name,email,password,group\n",false) +
+        dates(),
+      async (b, f) => {
+        const file = f.elements.sheet?.files?.[0];
+        let payload = { courseId: c.id, start: b.start || "", due: b.due || "", expiry: b.expiry || "" };
+        if (file) {
+          if (/\.xlsx$/i.test(file.name)) {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            payload.xlsx = btoa(binary);
+          } else {
+            payload.csv = await file.text();
+          }
+        } else {
+          payload.csv = b.csv || "";
+        }
+        await act("bulk_enroll", payload);
+        const r = S?.bulkResult;
+        if (r) {
+          const errHtml = r.errors?.length ? `<hr><b>Skipped / errors (${r.errors.length})</b><ul>${r.errors.map(e => `<li>Row ${e.row}${e.email ? " (" + esc(e.email) + ")" : ""}: ${esc(e.reason)}</li>`).join("")}</ul>` : "";
+          modal("Bulk enroll summary · " + c.title, `<p><b>${r.created}</b> new student(s) created &amp; enrolled<br><b>${r.existingEnrolled}</b> existing student(s) enrolled<br><b>${r.alreadyEnrolled}</b> already enrolled (skipped)</p>${errHtml}${primary("Done", () => dialog.close())}`);
+        }
+      }, "Upload and enroll")))+'</div>');
 }
 document.addEventListener("input", e => {
   if (e.target.matches("[data-enroll-search]")) {
@@ -872,12 +929,16 @@ function home() {
   const nextCourse=next&&course(next);
   const nextLesson=nextCourse?.lessons.find(l=>!next.done.includes(l.id)&&!l.locked);
   const spotlight=nextCourse ? `<section class="learner-spotlight"><div class="stack"><span class="spotlight-label">Continue your training</span><h2>${esc(nextCourse.title)}</h2><p>${esc(nextLesson?.title || "Your next lesson")}</p><div class="spotlight-progress">${bar(percent(next))}</div>${primary(next.done.length ? "Resume learning" : "Start learning",()=>resume(next),"play")}</div>${cover(nextCourse)}</section>` : "";
+  const expiringCerts = S.certs.filter(c => c.status === "approved" && !c.revoked && c.expires && c.expires - Date.now() <= 30 * 86400000);
+  const renewalBanner = expiringCerts.length ? `<section class="panel stack"><b>Certificate renewal reminder</b><p>${expiringCerts.map(c => `${esc(c.title)} ${c.expires < Date.now() ? "expired on" : "expires on"} ${dt(c.expires)}`).join(" · ")}</p><div class="row">${btn("View certificates", () => go("Certificates"), "award")}</div></section>` : "";
+  const pendingFeedback = E.find(e => e.completed && !e.feedback);
+  const feedbackBanner = pendingFeedback ? `<section class="panel stack"><b>How was ${esc(course(pendingFeedback)?.title || "your course")}?</b><p>You completed this course. Share quick feedback to help us improve.</p><div class="row">${primary("Give feedback", () => survey(pendingFeedback), "message-square")}</div></section>` : "";
   return (
     title(
       "Welcome back, " + U.name.split(" ")[0],
       "Your next step starts here. Continue your training at your own pace.",
       btn("Raise a concern", () => ticket(), "message-circle-question-mark"),
-    ) + spotlight +
+    ) + renewalBanner + feedbackBanner + spotlight +
     stats([
       ["Assigned courses", E.length, "book-open", "All courses"],
       [
@@ -1028,8 +1089,41 @@ function lesson(eid, lid) {
     render();
     toast(updated.completed && S.certs.some(x=>x.e===e.id && x.status==="requested") ? "Training completed. Your certificate is in review." : updated.done.includes(l.id) ? "Progress saved" : "Quiz not passed. Review your result and try again.");
   }
+  let quizOrder = [];
+  if (quiz) {
+    quizOrder = l.questions.map((q, i) => ({ q, i }));
+    if (l.shuffle) {
+      const seedKey = `${e.id}:${l.id}:${a.length}`;
+      let h = 0; for (let ch of seedKey) h = ((h << 5) - h + ch.charCodeAt(0)) | 0;
+      quizOrder.sort((x, y) => Math.sin(h + x.i + 1) - Math.sin(h + y.i + 1));
+    }
+  }
+  const attemptHistory = quiz && a.length
+    ? box("Attempt history", table(["Attempt", "Score", "Result", "Date"], a.map((at, idx) => [idx + 1, at.score + "%", tag(at.score >= c.pass ? "Passed" : "Not passed", at.score >= c.pass ? "green" : ""), at.at ? time(at.at) : "—"])))
+    : "";
+  const timerHtml = quiz && !done && l.timeLimit > 0 && !(c.limit && a.length >= c.limit)
+    ? `<div class="row">${tag("Time remaining: " + l.timeLimit + ":00", "")}<span hidden data-quiz-limit="${Number(l.timeLimit) * 60}"></span></div>`
+    : "";
+  if (quiz && !done && l.timeLimit > 0 && !(c.limit && a.length >= c.limit)) {
+    clearInterval(window.__atlasQuizTimer);
+    let left = Number(l.timeLimit) * 60;
+    window.__atlasQuizTimer = setInterval(() => {
+      const badge = document.querySelector("[data-quiz-limit]")?.previousElementSibling;
+      if (!badge || !document.body.contains(badge)) { clearInterval(window.__atlasQuizTimer); return; }
+      left -= 1;
+      const m = Math.max(0, Math.floor(left / 60)), s = Math.max(0, left % 60);
+      badge.textContent = `Time remaining: ${m}:${String(s).padStart(2, "0")}`;
+      if (left <= 0) {
+        clearInterval(window.__atlasQuizTimer);
+        const f = document.querySelector(".player-content form");
+        if (f) f.requestSubmit();
+      }
+    }, 1000);
+  } else {
+    clearInterval(window.__atlasQuizTimer);
+  }
   return (
-        `<div class="player-top"><div class="row">${btn("My courses", () => go("My courses"), "arrow-left")}<b>${esc(c.title)}</b></div>${btn(playerCollapsed ? "Show curriculum" : "Hide curriculum", (button) => { playerCollapsed = !playerCollapsed; $(".player-layout").classList.toggle("curriculum-hidden", playerCollapsed); button.textContent = playerCollapsed ? "Show curriculum" : "Hide curriculum"; button.setAttribute("aria-expanded", String(!playerCollapsed)); })}</div><div class="player-layout lesson ${playerCollapsed ? "curriculum-hidden" : ""}"><nav class="player-curriculum panel" aria-label="Course curriculum"><div class="stack curriculum-header"><h2>Course content</h2>${bar(percent(e))}<small>${e.done.length} of ${c.lessons.length} lessons completed</small></div>${navigation}</nav><article class="panel stack player-content"><div class="between lesson-controls">${previousLesson ? btn("Previous", () => go("Lesson", eid, previousLesson.id), "arrow-left") : "<span></span>"}${nextLesson ? btn("Next", () => nextLesson.locked ? toast("Complete the previous lessons first") : go("Lesson", eid, nextLesson.id), "arrow-right") : ""}</div><div class="between"><h2>${esc(l.title)}</h2>${tag(l.type, "")}</div><div class="prose">${formatted(l.text)}</div>${media}${resourcePanel}${quiz ? `<p>Pass mark ${c.pass}% · ${a.length} of ${c.limit || "unlimited"} attempts used</p>` + (a.length ? entry("Last score: " + a.at(-1).score + "%", a.at(-1).explanations?.join("\n")) : "") : ""}${done ? `<div class="between">${tag("Completed")}${next ? primary("Next lesson", () => go("Lesson", eid, next.id), "arrow-right") : (S.certs.some(x => x.e === e.id) ? btn("My certificates", () => go("Certificates")) : btn("My courses", () => go("My courses")))}</div>` + (e.completed ? btn("Course feedback", () => survey(e)) : "") : quiz ? (c.limit && a.length >= c.limit ? "<p>Attempt limit reached. Please contact support.</p>" : form(l.questions.map((q, i) => `<b>${i + 1}. ${esc(q.title)}${q.multiple ? " (select all that apply)" : ""}</b>` + q.options.map((o, j) => check(o, "q" + i, j, false, q.multiple ? "checkbox" : "radio")).join("")).join(""), (b, f) => complete(l.questions.map((q, i) => (q.multiple ? multi(f, "q" + i).map(Number) : +b["q" + i]))), "Submit quiz")) : primary("Mark complete", () => complete(), "check")}<hr><div class="row">${btn("Notes & bookmark", () => note(e, l), "bookmark")}${flat("Raise a concern", () => ticket(c.title + " · " + l.title + ($("video") ? " · " + dur(Math.floor($("video").currentTime)) : "")), "message-circle")}</div></article></div>`
+        `<div class="player-top"><div class="row">${btn("My courses", () => go("My courses"), "arrow-left")}<b>${esc(c.title)}</b></div>${btn(playerCollapsed ? "Show curriculum" : "Hide curriculum", (button) => { playerCollapsed = !playerCollapsed; $(".player-layout").classList.toggle("curriculum-hidden", playerCollapsed); button.textContent = playerCollapsed ? "Show curriculum" : "Hide curriculum"; button.setAttribute("aria-expanded", String(!playerCollapsed)); })}</div><div class="player-layout lesson ${playerCollapsed ? "curriculum-hidden" : ""}"><nav class="player-curriculum panel" aria-label="Course curriculum"><div class="stack curriculum-header"><h2>Course content</h2>${bar(percent(e))}<small>${e.done.length} of ${c.lessons.length} lessons completed</small></div>${navigation}</nav><article class="panel stack player-content"><div class="between lesson-controls">${previousLesson ? btn("Previous", () => go("Lesson", eid, previousLesson.id), "arrow-left") : "<span></span>"}${nextLesson ? btn("Next", () => nextLesson.locked ? toast("Complete the previous lessons first") : go("Lesson", eid, nextLesson.id), "arrow-right") : ""}</div><div class="between"><h2>${esc(l.title)}</h2>${tag(l.type, "")}</div><div class="prose">${formatted(l.text)}</div>${media}${resourcePanel}${quiz ? `<p>Pass mark ${c.pass}% · ${a.length} of ${c.limit || "unlimited"} attempts used${l.shuffle ? " · Shuffled" : ""}${l.timeLimit ? " · " + l.timeLimit + " min limit" : ""}</p>` + timerHtml + (a.length ? entry("Last score: " + a.at(-1).score + "%", a.at(-1).explanations?.join("\n")) : "") : ""}${done ? `<div class="between">${tag("Completed")}${next ? primary("Next lesson", () => go("Lesson", eid, next.id), "arrow-right") : (S.certs.some(x => x.e === e.id) ? btn("My certificates", () => go("Certificates")) : btn("My courses", () => go("My courses")))}</div>` + (e.completed ? btn("Course feedback", () => survey(e)) : "") : quiz ? (c.limit && a.length >= c.limit ? "<p>Attempt limit reached. Please contact support.</p>" : form(quizOrder.map(({ q, i }, displayIdx) => `<b>${displayIdx + 1}. ${esc(q.title)}${q.multiple ? " (select all that apply)" : ""}</b>` + q.options.map((o, j) => check(o, "q" + i, j, false, q.multiple ? "checkbox" : "radio")).join("")).join(""), (b, f) => { clearInterval(window.__atlasQuizTimer); complete(l.questions.map((q, i) => (q.multiple ? multi(f, "q" + i).map(Number) : +b["q" + i]))); }, "Submit quiz")) : primary("Mark complete", () => complete(), "check")}${attemptHistory}<hr><div class="row">${btn("Notes & bookmark", () => note(e, l), "bookmark")}${flat("Raise a concern", () => ticket(c.title + " · " + l.title + ($("video") ? " · " + dur(Math.floor($("video").currentTime)) : "")), "message-circle")}</div></article></div>`
   );
 }
 function note(e, l) {
@@ -1077,12 +1171,14 @@ function survey(e) {
   );
 }
 function certificates() {
+  const pendingCount = S.certs.filter(x => x.status === "requested" || x.status === "eligible").length;
   return (
     title(
       "Certificates",
       staff
         ? "Review certificate requests and issued certificates."
         : "Your completion certificate is reviewed automatically after you finish training and pass the evaluation.",
+      staff && can("Students") && pendingCount ? primary(`Approve all pending (${pendingCount})`, () => act("bulk_cert_approve", {}, "Pending certificates approved"), "check-check") : "",
     ) +
     box(
       staff ? "Certificate requests and records" : "My certificates",
@@ -1111,7 +1207,26 @@ function certificates() {
             !staff && x.status === "rejected"
               ? primary("Request approval", () => act("certificate_request", { id: x.id }))
               : ""
-          }${staff && x.status === "requested" ? btn("Approve", () => act("certificate_approve", { id: x.id })) + btn("Reject", () => modal("Reject certificate request", form(area("Reason", "reason"), (b) => act("certificate_reject", { id: x.id, reason: b.reason })))) : ""}${x.status === "approved" && !x.revoked && (!x.expires || x.expires >= Date.now()) ? link("Download certificate", apiUrl("/certificate/" + x.id)) + link("Verify", apiUrl("/verify/" + x.id)) : ""}${staff && x.status === "approved" && !x.revoked ? btn("Revoke", () => confirm("Revoke this certificate?") && act("revoke", { id: x.id })) : ""}</div>`,
+          }${staff && x.status === "requested" ? btn("Approve", () => act("certificate_approve", { id: x.id })) + btn("Reject", () => modal("Reject certificate request", form(area("Reason", "reason"), (b) => act("certificate_reject", { id: x.id, reason: b.reason })))) : ""}${x.status === "approved" && !x.revoked && (!x.expires || x.expires >= Date.now()) ? link("Download certificate", apiUrl("/certificate/" + x.id)) + link("Verify", apiUrl("/verify/" + x.id)) + btn("Transcript", () => {
+            const en = S.enrollments.find((e) => e.u === x.u && e.c === x.c) || S.enrollments.find((e) => e.id === x.e);
+            const bestScore = en?.attempts?.length ? Math.max(...en.attempts.map((a) => +a.score || 0)) + "%" : "—";
+            const activeTime = en ? dur(en.seconds || 0) : "—";
+            const verifyUrl = apiUrl("/verify/" + x.id);
+            const text = [
+              (S.settings?.brand || "Atlas") + " — Completion Transcript",
+              "----------------------------------------",
+              "Student: " + (x.name || ""),
+              "Course: " + (x.title || ""),
+              "Issued: " + dt(x.approvedAt || x.at),
+              "Expires: " + (x.expires ? dt(x.expires) : "Does not expire"),
+              "Best quiz score: " + bestScore,
+              "Estimated active time: " + activeTime,
+              "Certificate ID: " + x.id,
+              "Verification URL: " + verifyUrl,
+            ].join("\n");
+            const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+            const a = document.createElement("a"); a.href = url; a.download = "transcript-" + x.id + ".txt"; a.click(); URL.revokeObjectURL(url);
+          }, "file-text") : ""}${staff && x.status === "approved" && !x.revoked ? btn("Revoke", () => confirm("Revoke this certificate?") && act("revoke", { id: x.id })) : ""}</div>`,
         ]),
       ),
       filter(),
@@ -1224,54 +1339,58 @@ function sync() {
     m.lessons.forEach((l, li) => {
       for (let k of ["title", "type", "text", "youtubeId"])
         if (k !== "text") l[k] = b[`m${mi}l${li}${k}`];
+      if (l.type === "Quiz") {
+        l.timeLimit = Math.max(0, Number(b[`m${mi}l${li}timeLimit`] || 0));
+        l.shuffle = Boolean($(`[name="m${mi}l${li}shuffle"]`)?.checked);
+      }
       const rich = $(`[data-rich="${mi}-${li}"]`);
       if (rich) l.text = safeRichHtml(rich.innerHTML);
     });
   });
 }
-function redraw() {
+function rerender() {
   $("#curriculum").innerHTML = curriculum();
   icons();
 }
 function addLesson(mi) {
   sync();
   draft.modules[mi].lessons.push(blank());
-  redraw();
+  rerender();
 }
 function addModule() {
   sync();
   draft.modules.push({ title: "Module " + (draft.modules.length + 1), description: "", lessons: [blank()] });
-  redraw();
+  rerender();
   $("#curriculum").lastElementChild.scrollIntoView({ block: "center" });
 }
 function moveModule(i, d) {
   sync();
   let m = draft.modules.splice(i, 1)[0];
   draft.modules.splice(i + d, 0, m);
-  redraw();
+  rerender();
 }
 function removeModule(i) {
   if (draft.modules.length === 1) return toast("A course needs at least one module");
   sync();
   draft.modules.splice(i, 1);
-  redraw();
+  rerender();
 }
 function moveLesson(mi, li, d) {
   sync();
   let lessons = draft.modules[mi].lessons;
   let l = lessons.splice(li, 1)[0];
   lessons.splice(li + d, 0, l);
-  redraw();
+  rerender();
 }
 function removeLesson(mi, li) {
   if (draft.modules[mi].lessons.length === 1) return toast("A module needs at least one lesson");
   sync();
   draft.modules[mi].lessons.splice(li, 1);
-  redraw();
+  rerender();
 }
 function lessonEditor(l, mi, li, total) {
   let resources = l.resources || [];
-  let resourceEditor = `<div class="stack"><h3>Lesson resources</h3>${resources.map((r, i) => entry(r.name, r.file.split(".").pop().toUpperCase(), link("View", "/files/" + encodeURIComponent(r.file)) + flat("Remove", () => { sync(); l.resources.splice(i, 1); redraw(); }, "trash-2"))).join("")}${input("Add resources · PDFs, slides, documents or media", `resources${mi}-${li}`, "", "file", false, `multiple accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => {
+  let resourceEditor = `<div class="stack"><h3>Lesson resources</h3>${resources.map((r, i) => entry(r.name, r.file.split(".").pop().toUpperCase(), link("View", "/files/" + encodeURIComponent(r.file)) + flat("Remove", () => { sync(); l.resources.splice(i, 1); rerender(); }, "trash-2"))).join("")}${input("Add resources · PDFs, slides, documents or media", `resources${mi}-${li}`, "", "file", false, `multiple accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => {
     if (!el.files.length) return;
     sync();
     const editing = draft;
@@ -1290,18 +1409,18 @@ function lessonEditor(l, mi, li, total) {
       toast("Resources uploaded");
     } finally {
       uploadsInProgress--;
-      if (page === "Editor" && editing === draft) { sync(); redraw(); }
+      if (page === "Editor" && editing === draft) { sync(); rerender(); }
     }
   })}"`)} </div>`;
   let attachment =
     l.type === "Quiz"
       ? ""
-      : `<div class="row">${l.file ? link("View attachment", apiUrl("/files/" + l.file)) + flat("Remove file", () => { sync(); delete l.file; redraw(); }) : ""}${input("Attach media or document · up to 250 MB", `file${mi}-${li}`, "", "file", false, `accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => { if (!el.files[0]) return; sync(); const editing = draft; let fd = new FormData(); fd.append("file", el.files[0]); el.disabled = true; uploadsInProgress++; try { toast("Uploading…"); l.file = (await api("upload", fd)).file; if (page === "Editor" && editing === draft) { sync(); redraw(); toast("Uploaded"); } } catch (err) { toast(err.message); } finally { uploadsInProgress--; el.disabled = false; } })}"`)}</div>`;
+      : `<div class="row">${l.file ? link("View attachment", apiUrl("/files/" + l.file)) + flat("Remove file", () => { sync(); delete l.file; rerender(); }) : ""}${input("Attach media or document · up to 250 MB", `file${mi}-${li}`, "", "file", false, `accept=".mp4,.webm,.pdf,.mp3,.png,.jpg,.jpeg,.webp,.pptx,.docx" data-change="${bind(async (_, el) => { if (!el.files[0]) return; sync(); const editing = draft; let fd = new FormData(); fd.append("file", el.files[0]); el.disabled = true; uploadsInProgress++; try { toast("Uploading…"); l.file = (await api("upload", fd)).file; if (page === "Editor" && editing === draft) { sync(); rerender(); toast("Uploaded"); } } catch (err) { toast(err.message); } finally { uploadsInProgress--; el.disabled = false; } })}"`)}</div>`;
   let quiz =
     l.type === "Quiz"
-      ? `<div>${join(l.questions || [], (q, qi) => entry(q.title, answerText(q), flat("Edit", () => question(q, (x) => { l.questions[qi] = x; sync(); redraw(); close(); })) + flat("Remove", () => { sync(); l.questions.splice(qi, 1); redraw(); })), "Add questions below.")}</div><div class="row">${btn("New question", () => question({}, (q) => { sync(); (l.questions ??= []).push(q); redraw(); close(); }), "plus")}${btn("From bank", () => modal("Choose question", join(S.bank, (q) => entry(q.title, answerText(q), btn("Add", () => { sync(); (l.questions ??= []).push(structuredClone(q)); redraw(); close(); })))), "library")}</div>`
+      ? `<div class="pair">${input("Time limit (minutes, 0 = none)", `m${mi}l${li}timeLimit`, l.timeLimit || 0, "number", false, "min=0 max=240")}${check("Shuffle question order", `m${mi}l${li}shuffle`, "1", Boolean(l.shuffle))}</div><div>${join(l.questions || [], (q, qi) => entry(q.title, answerText(q), flat("Edit", () => question(q, (x) => { l.questions[qi] = x; sync(); rerender(); close(); })) + flat("Remove", () => { sync(); l.questions.splice(qi, 1); rerender(); })), "Add questions below.")}</div><div class="row">${btn("New question", () => question({}, (q) => { sync(); (l.questions ??= []).push(q); rerender(); close(); }), "plus")}${btn("From bank", () => modal("Choose question", join(S.bank, (q) => entry(q.title, answerText(q), btn("Add", () => { sync(); (l.questions ??= []).push(structuredClone(q)); rerender(); close(); })))), "library")}</div>`
       : "";
-  return `<div class="panel stack lesson-card"><div class="between"><b>Lesson ${li + 1} of ${total}</b><div class="row">${li ? flat("Up", () => moveLesson(mi, li, -1), "arrow-up") : ""}${li < total - 1 ? flat("Down", () => moveLesson(mi, li, 1), "arrow-down") : ""}${btn("Remove", () => removeLesson(mi, li), "trash-2", "flat danger")}</div></div><div class="grid">${input("Lesson title", `m${mi}l${li}title`, l.title)}${select("Format", `m${mi}l${li}type`, ["Reading", "Video", "Resource", "Quiz"], l.type, () => { sync(); redraw(); })}</div><div class="rich-toolbar">${[["Paragraph","format:p"],["H1","format:h1"],["H2","format:h2"],["Bold","bold"],["Italic","italic"],["Underline","underline"],["Bullets","insertUnorderedList"],["Numbered","insertOrderedList"],["Align left","align:justifyLeft"],["Center","align:justifyCenter"],["Align right","align:justifyRight"],["Callout","callout"],["Table","table"],["+ Column","table-add-column"],["− Column","table-delete-column"],["+ Row","table-add-row"],["− Row","table-delete-row"],["Resize","resize-block"],["Image","image"],["Diagram","diagram"]].map(([label,command])=>btn(label,()=>richCommand(mi,li,command),"","tiny")).join("")}</div>${richEditor(mi, li, l.text)}${l.type === "Video" ? input("YouTube URL or video ID · Unlisted videos can still be shared", `m${mi}l${li}youtubeId`, l.youtubeId || "", "text", false) : ""}${quiz}${attachment}${resourceEditor}</div>`;
+  return `<div class="panel stack lesson-card"><div class="between"><b>Lesson ${li + 1} of ${total}</b><div class="row">${li ? flat("Up", () => moveLesson(mi, li, -1), "arrow-up") : ""}${li < total - 1 ? flat("Down", () => moveLesson(mi, li, 1), "arrow-down") : ""}${btn("Remove", () => removeLesson(mi, li), "trash-2", "flat danger")}</div></div><div class="grid">${input("Lesson title", `m${mi}l${li}title`, l.title)}${select("Format", `m${mi}l${li}type`, ["Reading", "Video", "Resource", "Quiz"], l.type, () => { sync(); rerender(); })}</div><div class="rich-toolbar">${[["Paragraph","format:p"],["H1","format:h1"],["H2","format:h2"],["Bold","bold"],["Italic","italic"],["Underline","underline"],["Bullets","insertUnorderedList"],["Numbered","insertOrderedList"],["Align left","align:justifyLeft"],["Center","align:justifyCenter"],["Align right","align:justifyRight"],["Callout","callout"],["Table","table"],["+ Column","table-add-column"],["− Column","table-delete-column"],["+ Row","table-add-row"],["− Row","table-delete-row"],["Resize","resize-block"],["Image","image"],["Diagram","diagram"]].map(([label,command])=>btn(label,()=>richCommand(mi,li,command),"","tiny")).join("")}</div>${richEditor(mi, li, l.text)}${l.type === "Video" ? input("YouTube URL or video ID · Unlisted videos can still be shared", `m${mi}l${li}youtubeId`, l.youtubeId || "", "text", false) : ""}${quiz}${attachment}${resourceEditor}</div>`;
 }
 function curriculum() {
   return join(draft.modules, (m, mi) => `<section class="panel stack module-card"><div class="between"><div><h2>Module ${mi + 1}</h2><small>${m.lessons.length} lesson${m.lessons.length === 1 ? "" : "s"}</small></div><div class="row">${mi ? flat("Up", () => moveModule(mi, -1), "arrow-up") : ""}${mi < draft.modules.length - 1 ? flat("Down", () => moveModule(mi, 1), "arrow-down") : ""}${btn("Remove module", () => removeModule(mi), "trash-2", "flat danger")}</div></div>${input("Module title", "moduleTitle" + mi, m.title)}${area("Module description", "moduleDescription" + mi, m.description, false)}<div class="module-lessons">${m.lessons.map((l, li) => lessonEditor(l, mi, li, m.lessons.length)).join("")}</div>${btn("Add lesson to this module", () => addLesson(mi), "plus")}</section>`, "Create a module to begin.");
@@ -1532,11 +1651,22 @@ function support() {
   );
 }
 function notifications() {
+  const unreadOnly = Boolean(window.__atlasUnreadOnly);
+  const items = unreadOnly ? S.alerts.filter((x) => !x.read) : S.alerts;
+  const targetPage = (text) => {
+    const t = String(text || "").toLowerCase();
+    if (t.includes("certificate")) return "Certificates";
+    if (t.includes("ticket") || t.includes("concern")) return "Support";
+    if (t.includes("authenticator") || t.includes("mfa")) return "Settings";
+    if (t.includes("course") || t.includes("assigned")) return staff ? "Courses" : "My courses";
+    return "";
+  };
   return (
     title(
       "Notifications",
       "Account, course and support updates.",
-      btn("Mark all read", () => act("read")) +
+      btn(unreadOnly ? "Show all" : "Unread only", () => { window.__atlasUnreadOnly = !unreadOnly; render(); }) +
+        btn("Mark all read", () => act("read")) +
         (can("Communications")
           ? primary("Announcement", () =>
               modal(
@@ -1554,10 +1684,13 @@ function notifications() {
           : ""),
     ) +
     box(
-      "Inbox",
-      join(S.alerts, (x) =>
-        entry(x.text, time(x.at), x.read ? "" : tag("New")),
-      ),
+      unreadOnly ? `Unread (${items.length})` : `Inbox (${items.length})`,
+      items.length
+        ? join(items, (x) => {
+            const dest = targetPage(x.text);
+            return entry(x.text, time(x.at), (x.read ? "" : tag("New")) + (dest ? btn("Open", () => go(dest), "arrow-right") : ""));
+          })
+        : "<p>No notifications to show.</p>",
     )
   );
 }
@@ -1677,18 +1810,27 @@ function securityPanel() {
   async function update(action, b = {}) {
     let fromProfile = dialog.open;
     await act(action, b);
+    if ((action === "mfa_enable" || action === "mfa_recovery") && Array.isArray(S?.recoveryCodes) && S.recoveryCodes.length) {
+      const codesText = S.recoveryCodes.join("\n");
+      modal("Save your MFA recovery codes", `<p>Store these 8 single-use codes in a safe place. Each code can be used once if you lose access to your authenticator app.</p><pre class="secret">${esc(codesText)}</pre><div class="row">${btn("Copy codes", () => { navigator.clipboard.writeText(codesText); toast("Recovery codes copied"); }, "copy")}${primary("I saved these codes", () => dialog.close())}</div>`);
+      return;
+    }
     if (fromProfile) profile();
   }
   return S.security?.mfaEnabled
-    ? '<p class="security-active">Authenticator protection is enabled. Sign in with your password and a six-digit code.</p>'
+    ? `<p class="security-active">Authenticator protection is enabled. Sign in with your password and a six-digit code (or a one-time recovery code).</p><p>${U.recoveryCodesLeft || 0} recovery code(s) remaining.</p><div class="row">${btn("Generate new recovery codes", () => update("mfa_recovery"), "key-round")}</div>`
     : S.security?.mfaPending
       ? `<div class="setup-qr"><img src="${esc(S.security.qr)}" alt="Authenticator setup QR code"><div><h3>Scan with your authenticator app</h3><p>Or enter this time-based setup key manually.</p><pre class="secret">${esc(S.security.setupSecret)}</pre>${btn("Copy setup key",()=>navigator.clipboard.writeText(S.security.setupSecret),"copy")}</div></div>${form(input("Six-digit authenticator code", "code", "", "text", true, 'inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"'), (b) => update("mfa_enable", b), "Verify and continue")}`
       : `<p>Use Google Authenticator, Microsoft Authenticator or another TOTP app.</p>${primary("Set up authenticator", () => update("mfa_start"), "shield-check")}`;
 }
 function administrators() {
+  const adminBadges = (u) =>
+    tag(u.active ? "Active" : "Disabled") +
+    tag(u.mfaEnabled ? "MFA active" : "Pending MFA", u.mfaEnabled ? "green" : "") +
+    (u.mustChangePassword ? tag("Pending password change") : "");
   return title("Administrators","Manage delegated administrator access.",primary("Add administrator",()=>editUser({},true),"user-plus"))+
-    box("Super administrator",entry(U.name,U.email,tag("Owner")))+
-    box("Administrators",join(S.users.filter(u=>u.role==="admin"),u=>entry(u.name,u.email+" · "+(u.permissions||[]).join(", "),tag(u.active?"Active":"Disabled")+btn("Edit",()=>editUser(u,true))+btn(u.active?"Disable":"Enable",()=>act("toggle",{id:u.id})))));
+    box("Super administrator",entry(U.name,U.email,tag("Owner")+tag(U.mfaEnabled?"MFA active":"Pending MFA",U.mfaEnabled?"green":"")))+
+    box("Administrators",join(S.users.filter(u=>u.role==="admin"),u=>entry(u.name,u.email+" · "+(u.permissions||[]).join(", "),adminBadges(u)+btn("Edit",()=>editUser(u,true))+(u.mfaEnabled?btn("Reset MFA",()=>act("reset_mfa",{id:u.id},"MFA reset. Admin must re-enroll on next sign-in.")):"")+btn(u.active?"Disable":"Enable",()=>act("toggle",{id:u.id})))));
 }
 function settings() {
   let security = securityPanel();
@@ -1709,7 +1851,25 @@ function settings() {
           (b) => act("settings", b),
         ),
     ) +
-    box("Administrator security", security)
+    box("Administrator security", security) +
+    (can("Communications")
+      ? box(
+          "Email queue",
+          S.mailQueue?.length
+            ? `<div class="row">${btn("Retry all", () => act("mail_retry", { id: "all" }, "All queued emails reset for retry"), "rotate-cw")}</div>` +
+              table(
+                ["Recipient", "Subject", "Attempts", "Status", ""],
+                S.mailQueue.map((m) => [
+                  esc(m.to),
+                  esc(m.subject || ""),
+                  m.attempts || 0,
+                  tag((m.attempts || 0) >= 5 ? "Failed" : m.attempts ? "Retrying" : "Queued", (m.attempts || 0) >= 5 ? "" : ""),
+                  btn("Retry", () => act("mail_retry", { id: m.id }, "Email queued for retry"), "rotate-cw"),
+                ]),
+              )
+            : `<p>No emails currently queued.${S.mail ? "" : " SMTP is not configured."}</p>`,
+        )
+      : "")
   );
 }
 function audit() {
@@ -1869,6 +2029,22 @@ function reports() {
         R.length + " surveys",
       ],
     ]) +
+    (() => {
+      const selectedCourse = report.c ? S.courses.find((c) => c.id === report.c) : null;
+      if (!selectedCourse || !selectedCourse.lessons?.length) return "";
+      const total = E.length || 1;
+      return box(
+        "Lesson completion & drop-off funnel · " + selectedCourse.title,
+        table(
+          ["#", "Lesson", "Format", "Completed", "Completion rate"],
+          selectedCourse.lessons.map((l, i) => {
+            const doneCount = E.filter((e) => (e.done || []).includes(l.id)).length;
+            const pct = E.length ? Math.round((doneCount / total) * 100) : 0;
+            return [i + 1, esc(l.title), esc(l.type), `${doneCount} / ${E.length}`, bar(pct)];
+          }),
+        ),
+      );
+    })() +
     box(
       "Student activity",
       table(

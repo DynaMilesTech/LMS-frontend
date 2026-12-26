@@ -24,6 +24,19 @@ http.createServer((request, response) => {
     response.writeHead(400).end("Bad request");
     return;
   }
+  if (pathname === "/config.js") {
+    const apiBase =
+      process.env.ATLAS_API_BASE ||
+      (() => {
+        const host = (request.headers.host || "localhost").split(":")[0];
+        const apiPort = process.env.ATLAS_API_PORT || "8000";
+        return `http://${host}:${apiPort}`;
+      })();
+    response.writeHead(200, { "Content-Type": contentTypes[".js"], "Cache-Control": "no-store" });
+    if (request.method === "HEAD") response.end();
+    else response.end(`window.ATLAS_API_BASE = ${JSON.stringify(apiBase)};\n`);
+    return;
+  }
   const candidate = path.resolve(publicRoot, `.${pathname}`);
   if (candidate !== publicRoot && !candidate.startsWith(publicRoot + path.sep)) {
     response.writeHead(403).end("Forbidden");
