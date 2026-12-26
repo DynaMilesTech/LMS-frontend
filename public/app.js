@@ -49,6 +49,30 @@ let S,
   toastTimer;
 let playerCollapsed = false, expandedModules = new Set(), playerEnrollment = "";
 let uploadsInProgress = 0;
+let notificationOwner = "", seenAlerts = new Set(), polling = false;
+function showNotifications(state) {
+  if (!state?.me || state.onboarding) return;
+  const alerts = state.alerts || [];
+  if (notificationOwner !== state.me) {
+    notificationOwner = state.me; seenAlerts = new Set(alerts.map(a => a.id));
+    return;
+  }
+  for (const a of [...alerts].reverse()) {
+    if (!seenAlerts.has(a.id) && !a.read) {
+      const stack = document.querySelector("#notification-stack") || document.body.appendChild(Object.assign(document.createElement("div"), {id:"notification-stack"}));
+      stack.setAttribute("aria-live", "polite");
+      const item = document.createElement("div"); item.className = "notification-snack";
+      const heading = document.createElement("strong"); heading.textContent = "New notification";
+      const text = document.createElement("p"); text.textContent = a.text;
+      const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.setAttribute("aria-label","Dismiss notification");
+      close.onclick = () => item.remove();
+      item.append(heading, close, text); stack.append(item);
+      setTimeout(() => item.remove(), 8000);
+    }
+    seenAlerts.add(a.id);
+  }
+  if (seenAlerts.size > 500) seenAlerts = new Set(alerts.map(a => a.id));
+}
 function toast(text) {
   let el = $("#toast");
   (dialog.open ? dialog : document.body).append(el);
@@ -169,7 +193,7 @@ async function api(path, body) {
   let j;
   try { j = await r.json(); } catch { j = {}; }
   if (!r.ok) {
-    if (r.status === 401) {
+    if (r.status === 401 && path !== "login" && path !== "state") {
       S = await api("state");
       render();
     }
@@ -180,13 +204,14 @@ async function api(path, body) {
 const apiUrl = (path) => (window.ATLAS_API_BASE || "").replace(/\/$/, "") + path;
 async function act(action, b = {}, msg = "Changes saved") {
   S = await api("action", { ...b, action });
+  showNotifications(S);
   render();
   if (msg) toast(msg);
 }
 const routeNames = {
   Dashboard: "dashboard", Students: "students", Enrollments: "enrollments",
   Reports: "reports", Courses: "courses", "My courses": "my-courses",
-  "Question bank": "question-bank", "Learning paths": "learning-paths",
+  "Question bank": "question-bank", "Administrators": "administrators",
   Certificates: "certificates", Calendar: "calendar", Support: "support",
   Notifications: "notifications", Automations: "automations", Settings: "settings",
   "Audit log": "audit-log", Progress: "progress", Notes: "notes",
@@ -285,12 +310,29 @@ function render() {
   close();
   callbacks = [];
   U = S.me && user(S.me);
+  showNotifications(S);
   if (!U) {
-    root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Learning, one<br>step at a time.</h1></div><div class="signin stack"><div><h1>Welcome back</h1><p>Sign in to your learning workspace.</p></div>${form(input("Email address", "email", "", "email") + input("Password", "password", "", "password") + input("Authenticator code · required for protected administrators", "otp", "", "text", false, "inputmode=number maxlength=6 pattern=\\d{6}"), login, "Sign in")}</div></div>`;
+    notificationOwner = ""; seenAlerts.clear(); document.querySelector("#notification-stack")?.replaceChildren();
+    root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Learning, one<br>step at a time.</h1></div><div class="signin stack"><div><h1>Welcome back</h1><p>Sign in to your learning workspace.</p></div>${form(input("Email address", "email", "", "email") + input("Password", "password", "", "password") + input("Authenticator code · for administrators after setup", "otp", "", "text", false, 'inputmode=numeric maxlength=6 pattern="[0-9]{6}" autocomplete="one-time-code"'), login, "Sign in")}</div></div>`;
     icons();
     return;
   }
   staff = U.role !== "student";
+  if (S.onboarding) {
+    const signout = btn("Sign out", async () => { S = await api("logout", {}); go("Dashboard"); }, "log-out");
+    const body = S.onboarding === "authenticator"
+      ? securityPanel()
+      : form(input("Temporary password", "old", "", "password", true, 'autocomplete="current-password"') + input("New password", "password", "", "password", true, 'minlength="10" maxlength="200" autocomplete="new-password"') + input("Confirm new password","confirm","", "password"), async b => {
+          if (b.password !== b.confirm) return toast("Passwords do not match");
+          await changePassword(b);
+        }, "Set new password");
+    root.innerHTML = `<div class="login"><div class="land">${brand()}<h1>Secure your<br>learning account.</h1></div><div class="signin stack onboarding"><h1>${S.onboarding === "authenticator" ? "Set up your authenticator" : "Choose a new password"}</h1><p>${S.onboarding === "authenticator" ? "Required before accessing administrator tools." : "Your temporary password must be replaced before accessing any courses."}</p>${body}${signout}</div></div>`;
+    icons(); return;
+  }
+  const restricted = {"Students":"Students","Enrollments":"Students","Reports":"Reports","Courses":"Courses","Editor":"Courses","Question bank":"Courses","Support":"Support","Automations":"Communications","Settings":"Owner","Administrators":"Owner","Audit log":"Owner"};
+  if (page === "Learning paths" || (!staff && (["Editor","Courses","Students","Enrollments","Reports","Question bank","Automations","Settings","Administrators","Audit log"].includes(page))) || (staff && (["My courses","Lesson","Notes","Progress"].includes(page) || (restricted[page] && !can(restricted[page]) && !(page==="Courses"&&can("Students"))) || (page==="Certificates"&&!can("Students"))))) {
+    page="Dashboard"; args=[]; history.replaceState({atlasPage:page,args}, "", "/dashboard");
+  }
   if (page === "Lesson" && !staff) {
     root.innerHTML = `<div class="player-shell"><main class="player-main">${lesson(...args)}</main></div>`;
     icons();
@@ -305,14 +347,12 @@ function render() {
           ["Enrollments", "user-round-check", "Students"],
           ["Reports", "chart-column", "Reports"],
           ["Learning"],
-          ["Courses", "book-open", "Courses"],
+          ["Courses", "book-open", can("Courses") || can("Students") ? "" : "Courses"],
           ["Question bank", "list-checks", "Courses"],
-          ["Learning paths", "route", "Courses"],
           ["Certificates", "award", "Students"],
         ]
       : [
           ["My courses", "book-open"],
-          ["Learning paths", "route"],
           ["Progress", "chart-column"],
           ["Notes", "notebook-pen"],
           ["Certificates", "award"],
@@ -325,6 +365,7 @@ function render() {
       ? [
           ["Automations", "workflow", "Communications"],
           ["Administration"],
+          ["Administrators", "shield-check", "Owner"],
           ["Settings", "settings", "Owner"],
           ["Audit log", "history", "Owner"],
         ]
@@ -360,7 +401,7 @@ function render() {
     Reports: reports,
     Notifications: notifications,
     "Question bank": bank,
-    "Learning paths": paths,
+    Administrators: administrators,
     Automations: rules,
     Settings: settings,
     "Audit log": audit,
@@ -378,7 +419,7 @@ async function changePassword(b) {
   await api("action", { ...b, action: "password" });
   S = await api("state");
   go("Dashboard");
-  toast("Password changed. Sign in again.");
+  toast("Password changed successfully.");
 }
 function profile() {
   modal(
@@ -576,7 +617,7 @@ function editUser(u = {}, admin = false) {
           "minlength=10",
         ) +
         (admin
-          ? S.rights
+          ? (S.rights || ["Students","Courses","Reports","Support","Communications"])
               .map((p) =>
                 check(p, "permissions", p, u.permissions?.includes(p)),
               )
@@ -587,7 +628,7 @@ function editUser(u = {}, admin = false) {
           ...b,
           id: u.id,
           permissions: multi(f, "permissions"),
-        }),
+        }, admin ? "Administrator saved" : S.mail ? "Student saved. Credentials are queued if a password was set." : "Student saved. SMTP is not configured; share the temporary password securely."),
     ),
   );
 }
@@ -709,6 +750,25 @@ function assign(_, uid, cids = []) {
     ),
   );
 }
+function enrollFromCourse(c) {
+  modal("Enroll students · " + c.title,
+    '<p>Choose existing students or create a new student and enroll them in this course.</p>' +
+    '<div class="row">' + primary("Existing students", () => modal("Find students · " + c.title,
+      form(input("Search by name or email","studentSearch","", "search",false,'data-enroll-search') +
+        '<div class="choices">'+join(students().filter(x=>x.active),x=>
+        '<label class="check student-choice" data-student-search="'+esc((x.name+" "+x.email).toLowerCase())+'"><input type="checkbox" name="users" value="'+esc(x.id)+'"><span>'+esc(x.name)+'<br><small>'+esc(x.email)+'</small></span></label>')+'</div>'+dates(),
+        (b,f)=>act("assign",{...b,users:multi(f,"users"),courses:[c.id]},"Enrollment saved"),"Enroll selected students"))) +
+    btn("Create new student", () => modal("Create and enroll · "+c.title,
+      form(input("Full name","name")+input("Email address","email","","email")+input("Temporary password","password","","password",true,'minlength=10 maxlength=200')+input("Group or batch","group","","text",false)+
+      '<p>'+ (S.mail ? "Credentials will be queued for email delivery. The student must change the password at first sign-in." : "SMTP is not configured. Share the temporary password securely; the student must change it at first sign-in.")+'</p>',
+      b=>act("create_enroll",{...b,courseId:c.id},S.mail?"Student enrolled. Credentials queued for email.":"Student enrolled. SMTP is not configured."),"Create and enroll")))+'</div>');
+}
+document.addEventListener("input", e => {
+  if (e.target.matches("[data-enroll-search]")) {
+    const q=e.target.value.trim().toLowerCase();
+    dialog.querySelectorAll(".student-choice").forEach(el=>el.hidden=!el.dataset.studentSearch.includes(q));
+  }
+});
 function access(e) {
   modal(
     "Manage access",
@@ -804,16 +864,20 @@ function resume(e) {
 }
 function studentCard(e) {
   let c = course(e);
-  return `<article class="panel course-card">${cover(c)}<div class="course-card-body"><h2>${esc(c.title)}</h2><p class="course-card-description">${esc(c.description || `${c.lessons.length} lessons · ${e.due ? "Due " + dt(e.due) : "Self-paced"}`)}</p><div class="course-card-meta">${c.lessons.length} lessons <span>·</span> ${e.due ? "Due " + dt(e.due) : "Self-paced"}</div><div class="course-card-progress"><strong>${percent(e)}% complete</strong>${bar(percent(e))}</div><div class="course-card-actions">${e.allowed ? primary(e.completed ? "Review" : e.updated || e.done.length ? "Continue" : "Start course", () => resume(e), "play") : tag("Restricted", "")}${e.completed ? flat("Feedback", () => survey(e)) : flat("Details", () => record(e))}</div></div></article>`;
+  return `<article class="panel course-card">${cover(c)}<div class="course-card-body"><h2>${esc(c.title)}</h2><p class="course-card-description">${esc(c.description || `${c.lessons.length} lessons · ${e.due ? "Due " + dt(e.due) : "Self-paced"}`)}</p><div class="course-card-meta">${c.lessons.length} lessons <span>·</span> ${e.due ? "Due " + dt(e.due) : "Self-paced"}</div><div class="course-card-progress"><small>${e.done.length} of ${c.lessons.length} lessons complete</small>${bar(percent(e))}</div>${e.completed && S.certs.some(x=>x.e===e.id && x.status==="requested") ? tag("Completion in review","") : ""}<div class="course-card-actions">${e.allowed ? primary(e.completed ? "Review" : e.updated || e.done.length ? "Continue" : "Start course", () => resume(e), "play") : tag("Restricted", "")}${e.completed ? flat("Feedback", () => survey(e)) : flat("Details", () => record(e))}</div></div></article>`;
 }
 function home() {
   let E = S.enrollments;
+  const next=E.filter(e=>e.allowed&&!e.completed).sort((a,b)=>(b.updated||0)-(a.updated||0))[0];
+  const nextCourse=next&&course(next);
+  const nextLesson=nextCourse?.lessons.find(l=>!next.done.includes(l.id)&&!l.locked);
+  const spotlight=nextCourse ? `<section class="learner-spotlight"><div class="stack"><span class="spotlight-label">Continue your training</span><h2>${esc(nextCourse.title)}</h2><p>${esc(nextLesson?.title || "Your next lesson")}</p><div class="spotlight-progress">${bar(percent(next))}</div>${primary(next.done.length ? "Resume learning" : "Start learning",()=>resume(next),"play")}</div>${cover(nextCourse)}</section>` : "";
   return (
     title(
       "Welcome back, " + U.name.split(" ")[0],
-      "Pick up where you left off.",
+      "Your next step starts here. Continue your training at your own pace.",
       btn("Raise a concern", () => ticket(), "message-circle-question-mark"),
-    ) +
+    ) + spotlight +
     stats([
       ["Assigned courses", E.length, "book-open", "All courses"],
       [
@@ -856,9 +920,9 @@ function catalog() {
       staff
         ? "Build, revise and publish course content."
         : "Your assigned learning library.",
-      staff ? primary("Create course", () => go("Editor")) : "",
+      staff && can("Courses") ? primary("Create course", () => go("Editor")) : "",
     ) +
-    `<div class="course-grid">${staff ? join(S.courses, (c) => `<article class="panel admin-course-card">${cover(c)}<div class="admin-course-body"><div class="between">${tag(c.published ? "Published" : "Draft", c.published ? "green" : "")}<small>Version ${c.version}</small></div><h2>${esc(c.title)}</h2><p>${esc(c.description || `${c.lessons.length} lessons · ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules`)}</p><div class="admin-course-meta">${c.lessons.length} lessons <span>·</span> ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules</div><div class="admin-course-actions">${btn("Edit", () => go("Editor", c), "pencil")}${flat(c.published ? "Unpublish" : "Publish", () => act("publish", { id: c.id }))}${flat("Duplicate", () => go("Editor", { ...c, id: null, title: c.title + " copy", published: false }))}</div></div></article>`) : join(S.enrollments, studentCard)}</div>`
+    `<div class="course-grid">${staff ? join(S.courses, (c) => `<article class="panel admin-course-card">${cover(c)}<div class="admin-course-body"><div class="between">${tag(c.published ? "Published" : "Draft", c.published ? "green" : "")}<small>Version ${c.version}</small></div><h2>${esc(c.title)}</h2><p>${esc(c.description || `${c.lessons.length} lessons · ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules`)}</p><div class="admin-course-meta">${c.lessons.length} lessons <span>·</span> ${(c.modules || []).length || new Set(c.lessons.map((l) => l.module)).size} modules</div><div class="admin-course-actions">${can("Courses") ? btn("Edit", () => go("Editor", c), "pencil")+flat(c.published ? "Unpublish" : "Publish", () => act("publish", { id: c.id }))+flat("Duplicate", () => go("Editor", { ...c, id: null, title: c.title + " copy", published: false })) : ""}${c.published && can("Students") ? primary("Enroll students", () => enrollFromCourse(c), "user-plus") : ""}</div></div></article>`) : join(S.enrollments, studentCard)}</div>`
   );
 }
 function progress() {
@@ -885,6 +949,15 @@ let activity = Date.now();
     passive: true,
   }),
 );
+function youtubeId(value) {
+  if (/^[A-Za-z0-9_-]{11}$/.test(value || "")) return value;
+  try {
+    const url=new URL(value), host=url.hostname.toLowerCase();
+    if (!["https:","http:"].includes(url.protocol)) return "";
+    const id=host==="youtu.be" ? url.pathname.split("/")[1] : ["youtube.com","www.youtube.com","m.youtube.com","www.youtube-nocookie.com","youtube-nocookie.com"].includes(host) ? (url.searchParams.get("v") || url.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)?.[1]) : "";
+    return /^[A-Za-z0-9_-]{11}$/.test(id||"") ? id : "";
+  } catch {return "";}
+}
 function lesson(eid, lid) {
   let e = find(S.enrollments, eid),
     c = e && course(e),
@@ -899,15 +972,17 @@ function lesson(eid, lid) {
   let index = c.lessons.findIndex((x) => x.id === l.id),
     previousLesson = c.lessons[index - 1],
     nextLesson = c.lessons[index + 1];
-  let navigation = (c.modules || []).map((m, i) => {
-    if (m.lessons.some(x => x.id === l.id)) expandedModules.add(m.id);
-    return `<details class="course-module" data-module="${esc(m.id)}" ${expandedModules.has(m.id) ? "open" : ""}><summary><span>${esc(m.title)}</span><small>${m.lessons.filter((x) => e.done.includes(x.id)).length}/${m.lessons.length} completed</small></summary><div class="module-items">${m.lessons.map((x) => `<button type="button" class="lesson-link ${x.id === l.id ? "active" : ""}" ${x.id === l.id ? 'aria-current="step"' : ""} data-click="${bind(() => x.locked ? toast("Complete the previous lessons first") : go("Lesson", eid, x.id))}">${icon(e.done.includes(x.id) ? "circle-check" : x.locked ? "lock" : x.type === "Video" ? "play-circle" : x.type === "Quiz" ? "list-checks" : "book-open")}<span><b>${esc(x.title)}</b><small>${esc(x.type)}${x.locked ? " · Locked" : e.done.includes(x.id) ? " · Completed" : ""}</small></span></button>`).join("")}</div></details>`;
+  let navigation = (c.modules?.length ? c.modules : [{id:"legacy",title:"Course lessons",lessons:c.lessons}]).map((m, i) => {
+    const moduleKey = m.id || "module-"+i;
+    if (m.lessons.some(x => x.id === l.id)) expandedModules.add(moduleKey);
+    return `<details class="course-module" data-module="${esc(moduleKey)}" ${expandedModules.has(moduleKey) ? "open" : ""}><summary><span>${esc(m.title)}</span><small>${m.lessons.filter((x) => e.done.includes(x.id)).length}/${m.lessons.length} completed</small></summary><div class="module-items">${m.lessons.map((x) => `<button type="button" class="lesson-link ${x.id === l.id ? "active" : ""}" ${x.id === l.id ? 'aria-current="step"' : ""} data-click="${bind(() => x.locked ? toast("Complete the previous lessons first") : go("Lesson", eid, x.id))}">${icon(e.done.includes(x.id) ? "circle-check" : x.locked ? "lock" : x.type === "Video" ? "play-circle" : x.type === "Quiz" ? "list-checks" : "book-open")}<span><b>${esc(x.title)}</b><small>${esc(x.type)}${x.locked ? " · Locked" : e.done.includes(x.id) ? " · Completed" : ""}</small></span></button>`).join("")}</div></details>`;
   }).join("");
   let resources = [...(l.resources || [])];
   if (file && (l.youtubeId || !/\.(mp4|webm|mp3|png|jpeg|jpg|webp)$/.test(file))) resources.unshift({file:l.file,name:"Lesson attachment"});
   let resourcePanel = resources.length ? `<section class="player-resources stack"><h3>Lesson resources</h3>${resources.map(r => entry(r.name, r.file.split(".").pop().toUpperCase(), link("Open resource", apiUrl("/files/" + encodeURIComponent(r.file))))).join("")}</section>` : "";
-  let media = l.youtubeId
-    ? `<div class="video-frame"><div class="video-guard-top" aria-hidden="true"></div><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(l.youtubeId)}?rel=0&modestbranding=1&disablekb=1&origin=${encodeURIComponent(location.origin)}" title="${esc(l.title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
+  const videoId = youtubeId(l.youtubeId);
+  let media = videoId
+    ? `<div class="video-frame"><div class="video-guard-top" aria-hidden="true"></div><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?rel=0&modestbranding=1&disablekb=1&origin=${encodeURIComponent(location.origin)}" title="${esc(l.title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
     : file
       ? /\.(mp4|webm)$/.test(file)
         ? `<video controls src="${file}"></video>`
@@ -951,7 +1026,7 @@ function lesson(eid, lid) {
     S = await api("action", {action:"complete", id: e.id, l: l.id, answers});
     let updated = find(S.enrollments, e.id);
     render();
-    toast(updated.done.includes(l.id) ? "Progress saved" : "Quiz not passed. Review your result and try again.");
+    toast(updated.completed && S.certs.some(x=>x.e===e.id && x.status==="requested") ? "Training completed. Your certificate is in review." : updated.done.includes(l.id) ? "Progress saved" : "Quiz not passed. Review your result and try again.");
   }
   return (
         `<div class="player-top"><div class="row">${btn("My courses", () => go("My courses"), "arrow-left")}<b>${esc(c.title)}</b></div>${btn(playerCollapsed ? "Show curriculum" : "Hide curriculum", (button) => { playerCollapsed = !playerCollapsed; $(".player-layout").classList.toggle("curriculum-hidden", playerCollapsed); button.textContent = playerCollapsed ? "Show curriculum" : "Hide curriculum"; button.setAttribute("aria-expanded", String(!playerCollapsed)); })}</div><div class="player-layout lesson ${playerCollapsed ? "curriculum-hidden" : ""}"><nav class="player-curriculum panel" aria-label="Course curriculum"><div class="stack curriculum-header"><h2>Course content</h2>${bar(percent(e))}<small>${e.done.length} of ${c.lessons.length} lessons completed</small></div>${navigation}</nav><article class="panel stack player-content"><div class="between lesson-controls">${previousLesson ? btn("Previous", () => go("Lesson", eid, previousLesson.id), "arrow-left") : "<span></span>"}${nextLesson ? btn("Next", () => nextLesson.locked ? toast("Complete the previous lessons first") : go("Lesson", eid, nextLesson.id), "arrow-right") : ""}</div><div class="between"><h2>${esc(l.title)}</h2>${tag(l.type, "")}</div><div class="prose">${formatted(l.text)}</div>${media}${resourcePanel}${quiz ? `<p>Pass mark ${c.pass}% · ${a.length} of ${c.limit || "unlimited"} attempts used</p>` + (a.length ? entry("Last score: " + a.at(-1).score + "%", a.at(-1).explanations?.join("\n")) : "") : ""}${done ? `<div class="between">${tag("Completed")}${next ? primary("Next lesson", () => go("Lesson", eid, next.id), "arrow-right") : (S.certs.some(x => x.e === e.id) ? btn("My certificates", () => go("Certificates")) : btn("My courses", () => go("My courses")))}</div>` + (e.completed ? btn("Course feedback", () => survey(e)) : "") : quiz ? (c.limit && a.length >= c.limit ? "<p>Attempt limit reached. Please contact support.</p>" : form(l.questions.map((q, i) => `<b>${i + 1}. ${esc(q.title)}${q.multiple ? " (select all that apply)" : ""}</b>` + q.options.map((o, j) => check(o, "q" + i, j, false, q.multiple ? "checkbox" : "radio")).join("")).join(""), (b, f) => complete(l.questions.map((q, i) => (q.multiple ? multi(f, "q" + i).map(Number) : +b["q" + i]))), "Submit quiz")) : primary("Mark complete", () => complete(), "check")}<hr><div class="row">${btn("Notes & bookmark", () => note(e, l), "bookmark")}${flat("Raise a concern", () => ticket(c.title + " · " + l.title + ($("video") ? " · " + dur(Math.floor($("video").currentTime)) : "")), "message-circle")}</div></article></div>`
@@ -1007,7 +1082,7 @@ function certificates() {
       "Certificates",
       staff
         ? "Review certificate requests and issued certificates."
-        : "Request approval after completing your training.",
+        : "Your completion certificate is reviewed automatically after you finish training and pass the evaluation.",
     ) +
     box(
       staff ? "Certificate requests and records" : "My certificates",
@@ -1022,21 +1097,21 @@ function certificates() {
             x.revoked
               ? "Revoked"
               : x.status === "requested"
-                ? "Pending approval"
+                ? "Completion in review"
                 : x.status === "rejected"
                   ? "Rejected"
                   : x.status === "approved"
                     ? x.expires && x.expires < Date.now()
                       ? "Expired"
                       : "Approved"
-                    : "Eligible",
+                    : "Completion in review",
             x.status === "approved" && !x.revoked ? "green" : "",
           ),
           `<div class="row">${
-            !staff && ["eligible", "rejected"].includes(x.status)
+            !staff && x.status === "rejected"
               ? primary("Request approval", () => act("certificate_request", { id: x.id }))
               : ""
-          }${staff && x.status === "requested" ? btn("Approve", () => act("certificate_approve", { id: x.id })) + btn("Reject", () => modal("Reject certificate request", form(area("Reason", "reason"), (b) => act("certificate_reject", { id: x.id, reason: b.reason })))) : ""}${x.status === "approved" && !x.revoked ? link("PDF", apiUrl("/certificate/" + x.id)) + link("Verify", apiUrl("/verify/" + x.id)) : ""}${staff && x.status === "approved" && !x.revoked ? btn("Revoke", () => confirm("Revoke this certificate?") && act("revoke", { id: x.id })) : ""}</div>`,
+          }${staff && x.status === "requested" ? btn("Approve", () => act("certificate_approve", { id: x.id })) + btn("Reject", () => modal("Reject certificate request", form(area("Reason", "reason"), (b) => act("certificate_reject", { id: x.id, reason: b.reason })))) : ""}${x.status === "approved" && !x.revoked && (!x.expires || x.expires >= Date.now()) ? link("Download certificate", apiUrl("/certificate/" + x.id)) + link("Verify", apiUrl("/verify/" + x.id)) : ""}${staff && x.status === "approved" && !x.revoked ? btn("Revoke", () => confirm("Revoke this certificate?") && act("revoke", { id: x.id })) : ""}</div>`,
         ]),
       ),
       filter(),
@@ -1401,86 +1476,6 @@ function bank() {
     )
   );
 }
-function paths() {
-  return (
-    title(
-      "Learning paths",
-      "Suggested course order for a program.",
-      staff ? primary("New path", () => pathForm()) : "",
-    ) +
-    join(S.paths, (p) =>
-      box(
-        p.title,
-        p.courses
-          .map((cid, i) => {
-            let c = find(S.courses, cid),
-              e = S.enrollments.find((e) => e.c === cid);
-            return entry(
-              i + 1 + ". " + c.title,
-              c.description,
-              staff ? "" : btn(percent(e) + "% · Open", () => resume(e)),
-            );
-          })
-          .join(""),
-        staff
-          ? btn("Edit", () => pathForm(p)) +
-              remove("paths", p.id) +
-              (can("Students")
-                ? primary(
-                    "Assign",
-                    () => assign(null, null, p.courses),
-                    "users",
-                  )
-                : "")
-          : "",
-      ),
-    )
-  );
-}
-function pathForm(p = { courses: [] }) {
-  let order = [
-    ...p.courses,
-    ...S.courses.filter((c) => !p.courses.includes(c.id)).map((c) => c.id),
-  ];
-  function draw() {
-    modal(
-      "Learning path",
-      form(
-        input("Program name", "title", p.title) +
-          order
-            .map(
-              (cid, i) =>
-                `<div class="between">${check(find(S.courses, cid).title, "courses", cid, p.courses.includes(cid))}${
-                  i
-                    ? flat(
-                        "Move up",
-                        () => {
-                          let f = $("dialog form");
-                          p = {
-                            ...p,
-                            title: data(f).title,
-                            courses: multi(f, "courses"),
-                          };
-                          order.splice(i - 1, 0, ...order.splice(i, 1));
-                          draw();
-                        },
-                        "arrow-up",
-                      )
-                    : ""
-                }</div>`,
-            )
-            .join(""),
-        (b, f) =>
-          act("path", {
-            id: p.id,
-            title: b.title,
-            courses: multi(f, "courses"),
-          }),
-      ),
-    );
-  }
-  draw();
-}
 function ticket(context = "") {
   modal(
     "Raise a concern",
@@ -1685,10 +1680,15 @@ function securityPanel() {
     if (fromProfile) profile();
   }
   return S.security?.mfaEnabled
-    ? `<p>Authenticator-based MFA is enabled for your administrator account.</p>${form(input("Current authenticator code", "code", "", "text", true, "inputmode=number maxlength=6 pattern=\\d{6}"), (b) => update("mfa_disable", b), "Disable MFA")}`
+    ? '<p class="security-active">Authenticator protection is enabled. Sign in with your password and a six-digit code.</p>'
     : S.security?.mfaPending
-      ? `<p>Enter this secret into your authenticator app, then verify a generated six-digit code.</p><pre class="secret">${esc(S.security.setupSecret)}</pre>${form(input("Authenticator code", "code", "", "text", true, "inputmode=number maxlength=6 pattern=\\d{6}"), (b) => update("mfa_enable", b), "Enable MFA")}`
-      : `<p>Protect administrator login with a time-based authenticator code.</p>${btn("Start MFA setup", () => update("mfa_start"), "shield-check")}`;
+      ? `<div class="setup-qr"><img src="${esc(S.security.qr)}" alt="Authenticator setup QR code"><div><h3>Scan with your authenticator app</h3><p>Or enter this time-based setup key manually.</p><pre class="secret">${esc(S.security.setupSecret)}</pre>${btn("Copy setup key",()=>navigator.clipboard.writeText(S.security.setupSecret),"copy")}</div></div>${form(input("Six-digit authenticator code", "code", "", "text", true, 'inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"'), (b) => update("mfa_enable", b), "Verify and continue")}`
+      : `<p>Use Google Authenticator, Microsoft Authenticator or another TOTP app.</p>${primary("Set up authenticator", () => update("mfa_start"), "shield-check")}`;
+}
+function administrators() {
+  return title("Administrators","Manage delegated administrator access.",primary("Add administrator",()=>editUser({},true),"user-plus"))+
+    box("Super administrator",entry(U.name,U.email,tag("Owner")))+
+    box("Administrators",join(S.users.filter(u=>u.role==="admin"),u=>entry(u.name,u.email+" · "+(u.permissions||[]).join(", "),tag(u.active?"Active":"Disabled")+btn("Edit",()=>editUser(u,true))+btn(u.active?"Disable":"Enable",()=>act("toggle",{id:u.id})))));
 }
 function settings() {
   let security = securityPanel();
@@ -1709,23 +1709,7 @@ function settings() {
           (b) => act("settings", b),
         ),
     ) +
-    box("Administrator security", security) +
-    box(
-      "Administrator access",
-      join(
-        S.users.filter((u) => u.role === "admin"),
-        (u) =>
-          entry(
-            u.name,
-            u.permissions.join(", "),
-            btn("Edit", () => editUser(u, true)) +
-              btn(u.active ? "Disable" : "Enable", () =>
-                act("toggle", { id: u.id }),
-              ),
-          ),
-      ),
-      primary("Add administrator", () => editUser({}, true)),
-    )
+    box("Administrator security", security)
   );
 }
 function audit() {
@@ -1924,14 +1908,25 @@ safe(async () => {
   showPage(route.page, route.args);
   history.replaceState({ atlasPage: route.page, args: route.args }, "", routeFor(route.page, route.args));
 })();
-let studentRefreshAt = 0;
-async function refreshStudentState() {
-  if (!S?.me || user(S.me)?.role !== "student" || document.hidden || Date.now() - studentRefreshAt < 1500) return;
-  studentRefreshAt = Date.now();
+async function refreshNotifications() {
+  if (!S?.me || S.onboarding || document.hidden || polling) return;
+  const owner=S.me; polling=true;
   try {
-    S = await api("state");
-    if (page !== "Lesson") render();
-  } catch {}
+    const state=await api("state");
+    if (S?.me!==owner) return;
+    if (!state.me || state.onboarding) { S=state; render(); return; }
+    showNotifications(state);
+    const changed=JSON.stringify(state.alerts)!==JSON.stringify(S.alerts);
+    const certChanged=JSON.stringify(state.certs)!==JSON.stringify(S.certs);
+    const courseChanged=JSON.stringify([state.courses,state.enrollments])!==JSON.stringify([S.courses,S.enrollments]);
+    S.alerts=state.alerts; S.certs=state.certs;
+    document.querySelector(".bell")?.classList.toggle("dot",S.alerts.some(a=>!a.read));
+    if (!dialog.open && ((["Notifications","Certificates"].includes(page) && (changed || certChanged)) ||
+       (user(owner)?.role==="student" && ["Dashboard","My courses","Progress"].includes(page) && (courseChanged || changed || certChanged)))) {
+      S=state; render();
+    }
+  } catch {} finally {polling=false;}
 }
-window.addEventListener("focus", refreshStudentState);
-document.addEventListener("visibilitychange", refreshStudentState);
+setInterval(refreshNotifications,5000);
+window.addEventListener("focus",refreshNotifications);
+document.addEventListener("visibilitychange",refreshNotifications);
